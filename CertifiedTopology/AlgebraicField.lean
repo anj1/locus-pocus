@@ -101,17 +101,76 @@ def neg (a : Fraction r) : Fraction r := ⟨DensePolynomial.neg a.num, a.den, a.
 omit [IsStrictOrderedRing K] in
 @[simp] theorem value_neg (a : Fraction r) : (neg r a).value = -a.value := by simp [neg, value, neg_div]
 
+/-- Track the coefficient of the input numerator in a Bézout identity
+    modulo the defining polynomial. A constant remainder gives an inverse.
+    A nonconstant common divisor leaves the exact fraction representation available. -/
+def inverseCoeff (f g u v : Coefficients K) : Option (Coefficients K) :=
+  match h : DensePolynomial.trim g with
+  | [] => none
+  | [a] => some (DensePolynomial.scale a⁻¹ v)
+  | _ :: _ :: _ =>
+    let qr := DensePolynomial.divmod f g
+    inverseCoeff g qr.2 v (DensePolynomial.sub u (DensePolynomial.mul qr.1 v))
+termination_by (DensePolynomial.trim g).length
+decreasing_by exact (DensePolynomial.divmod_spec f g).2.resolve_left (by grind)
+
+omit [IsStrictOrderedRing K] in
+private theorem inverseCoeff_spec (n : ℝ) (f g u v : Coefficients K)
+    (hf : evaluate r f = evaluate r u * n) (hg : evaluate r g = evaluate r v * n)
+    {w : Coefficients K} (hw : inverseCoeff f g u v = some w) : evaluate r w * n = 1 := by
+  rw [inverseCoeff] at hw
+  split at hw
+  · contradiction
+  · rename_i a ha
+    obtain rfl := Option.some.inj hw
+    have eq := congrArg (fun t => (t.map model.hom).eval r.value) (DensePolynomial.polynomial_trim g)
+    rw [ha] at eq
+    have h : model.hom a = evaluate r v * n := by
+      rw [← hg]
+      simpa [DensePolynomial.polynomial, evaluate, realPoly] using eq
+    have nz : model.hom a ≠ 0 := by
+      intro hz
+      have z : a = 0 := model.hom.injective (hz.trans (map_zero _).symm)
+      have empty := (DensePolynomial.trim_eq_nil g).mpr (by
+        rw [← DensePolynomial.polynomial_trim, ha, z]; simp [DensePolynomial.polynomial])
+      simp [ha] at empty
+    change ((DensePolynomial.polynomial (DensePolynomial.scale a⁻¹ v)).map model.hom).eval r.value * n = 1
+    simp only [DensePolynomial.polynomial_scale,Polynomial.map_mul,Polynomial.map_C,
+      Polynomial.eval_mul,Polynomial.eval_C,map_inv₀]
+    change (model.hom a)⁻¹ * evaluate r v * n = 1
+    rw [mul_assoc,← h,inv_mul_cancel₀ nz]
+  · let qr := DensePolynomial.divmod f g
+    have eq := congrArg (fun t => (t.map model.hom).eval r.value) (DensePolynomial.divmod_spec f g).1
+    change evaluate r f = _ at eq
+    simp only [Polynomial.map_add,Polynomial.map_mul,Polynomial.eval_add,Polynomial.eval_mul] at eq
+    apply inverseCoeff_spec n g qr.2 v (DensePolynomial.sub u (DensePolynomial.mul qr.1 v)) hg _ hw
+    rw [evaluate_sub,evaluate_mul]
+    change evaluate r f = evaluate r qr.1 * evaluate r g + evaluate r qr.2 at eq
+    linear_combination (norm := ring) eq.symm + hf - evaluate r qr.1 * hg
+termination_by (DensePolynomial.trim g).length
+decreasing_by exact (DensePolynomial.divmod_spec f g).2.resolve_left (by grind)
+
 def inv (a : Fraction r) : Fraction r :=
-  if h : zeroAt model r a.num = true then constant r 0
-  else ⟨a.den, a.num, mt (zeroAt_correct model r a.num).mpr h⟩
+  match inverseCoeff r.polynomial a.num [] [1] with
+  | some w => make r (DensePolynomial.mul a.den w) [1] (by simp)
+  | none =>
+    if h : zeroAt model r a.num = true then constant r 0
+    else ⟨a.den, a.num, mt (zeroAt_correct model r a.num).mpr h⟩
 
 @[simp] theorem value_inv (a : Fraction r) : (inv r a).value = a.value⁻¹ := by
   unfold inv
   split
-  · rename_i h
-    have e : evaluate r a.num = 0 := (zeroAt_correct model r a.num).mp h
-    simp [constant, value, e]
-  · simp [value, inv_div]
+  · rename_i w hw
+    have h := inverseCoeff_spec r (evaluate r a.num) r.polynomial a.num [] [1]
+      (by simpa [evaluate,realPoly,DensePolynomial.polynomial] using r.represents.root) (by simp) hw
+    have eq := eq_inv_of_mul_eq_one_left h
+    rw [value_make]
+    simp [value,eq,inv_div,div_eq_mul_inv]
+  · split
+    · rename_i h
+      have e : evaluate r a.num = 0 := (zeroAt_correct model r a.num).mp h
+      simp [constant, value, e]
+    · simp [value, inv_div]
 
 def sign (a : Fraction r) : Side :=
   AlgebraicRoot.sign model r (reduce r (DensePolynomial.mul a.num a.den))

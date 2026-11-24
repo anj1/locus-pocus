@@ -144,7 +144,6 @@ theorem describeClosure_correct (model : RealModel K) (f : Prenex K n) :
     split
     · exact closureFromCells_correct model (.matrix g)
     · exact Prenex.carrier_closure model (.matrix g)
-  | exists_ g => exact Prenex.carrier_closure model (.exists_ g)
-  | forall_ g => exact Prenex.carrier_closure model (.forall_ g)
+  | _ => exact Prenex.carrier_closure model _
 
 end CertifiedTopology.CADDecision

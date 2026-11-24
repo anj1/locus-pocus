@@ -109,6 +109,30 @@ def constant : {n : ℕ} → K → Multi K n
   | 0, a => a
   | _+1, a => PolynomialData.constant (constant a)
 
+/-- Scale the ground coefficients directly in the nested representation. -/
+def scale (a : K) : {n : ℕ} → Multi K n → Multi K n
+  | 0, p => a * (show K from p)
+  | _+1, p => PolynomialData.ofCoefficients (p.coefficients.map (scale a))
+
+theorem scale_eq_constant_mul (a : K) {n : ℕ} (p : Multi K n) :
+    scale a p = constant a * p := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    apply PolynomialData.polynomial_injective
+    change (PolynomialData.ofCoefficients (p.coefficients.map (scale a))).polynomial =
+      ((PolynomialData.constant (constant (n := n) a)) *
+        (show PolynomialData (Multi K n) from p)).polynomial
+    rw [PolynomialData.polynomial_ofCoefficients, PolynomialData.polynomial_times,
+      PolynomialData.polynomial_constant]
+    have eq : p.coefficients.map (scale a) =
+        DensePolynomial.scale (constant (n := n) a) p.coefficients := by
+      apply List.map_congr_left
+      intro c _
+      exact ih c
+    rw [eq]
+    exact DensePolynomial.polynomial_scale (constant a) p.coefficients
+
 def coordinate : {n : ℕ} → Fin n → Multi K n
   | 0, i => i.elim0
   | _n+1, i => Fin.lastCases PolynomialData.X (fun j => PolynomialData.constant (coordinate j)) i

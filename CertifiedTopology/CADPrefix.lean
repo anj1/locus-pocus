@@ -53,7 +53,7 @@ def projectPrefix (d : ℕ) : (k : ℕ) → List (Multi K (d+k)) → List (Multi
 theorem lift_code {n : ℕ} (b : Cell model n) (p : List (Poly K n))
     (inv : b.Invariant (project p)) {c : Cell model (n+1)} (h : c ∈ (lift b p inv).cells) :
     ∃ q i, c.code = .lift b.code q i := by
-  change c ∈ rowCells b (stackSource b p) (sampleStack b p (stackSource b p)) (lift_valid b p inv).choose at h
+  change c ∈ rowCells b (stackSource b p) (liftSamples b p) (lift_valid b p inv).choose at h
   obtain ⟨i,rfl⟩ := List.mem_ofFn.mp h
   exact ⟨_,i.val,rfl⟩
 

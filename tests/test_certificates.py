@@ -77,6 +77,27 @@ class CertificateTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('⊢ False', result.stdout)
 
+    def test_general_cad_quartic_parabola(self):
+        # (z - y²)² + x²(1 + y²) and z - y² cut out x = 0, z = y².
+        report, _ = self.certificate([
+            [[0, 0, 2, 1], [0, 2, 1, -2], [0, 4, 0, 1], [2, 2, 0, 1], [2, 0, 0, 1]],
+            [[0, 0, 1, 1], [0, 2, 0, -1]],
+        ], '--stratify', script='intersection')
+        self.assertEqual(report['route'], 'cad')
+        self.assertEqual([c['dimension'] for c in report['cells']], [1])
+        self.assertEqual(report['strata'], [{'dimension': 1, 'closure': [0]}])
+
+    def test_general_cad_quartic_crossings(self):
+        # Two copies of the crossing yz = 0 on x = ±√2.
+        report, _ = self.certificate([
+            [[2, 0, 0, 1], [0, 0, 0, -2]], [[0, 2, 2, 1]],
+        ], '--stratify', script='intersection')
+        self.assertEqual(report['route'], 'cad')
+        self.assertEqual([c['component'] for c in report['cells']], [0, 0, 0, 3, 3, 3])
+        self.assertEqual(report['strata'], [
+            {'dimension': 1, 'closure': [i, 6 if i < 3 else 7]} for i in range(6)
+        ] + [{'dimension': 0, 'closure': [i]} for i in (6, 7)])
+
     def test_nullified_fiber(self):
         rows, _ = self.certificate([[0, 1], [], [0, -1]], '--quadratic-family')
         self.assertEqual([r['fiber'] for r in rows], ['twoPoints', 'line', 'twoPoints'])
@@ -99,6 +120,35 @@ class CertificateTests(unittest.TestCase):
         result = subprocess.run(['lake', 'env', 'lean', str(certificate)],
                                 cwd=ROOT, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
+
+    def test_square_fibers_quartic_sphere(self):
+        report, _ = self.certificate([
+            [[2, 0, 0, 1], [0, 2, 0, 1], [0, 0, 2, 1], [0, 0, 0, -1]],
+            [[2, 2, 0, 1], [0, 0, 2, -1]],
+        ], '--stratify', script='intersection')
+        self.assertEqual(report['route'], 'square_fibers')
+        cells = report['cells']
+        self.assertEqual([row['cell']['base_row'] for row in cells],
+                         [1, 2, 2, 2, 2, 3, 3, 4, 4, 4, 4, 5])
+        self.assertEqual(len({row['component'] for row in cells}), 1)
+        for i, (row, stratum) in enumerate(zip(cells, report['strata'], strict=True)):
+            base = row['cell']['base_row']
+            endpoints = []
+            if base in (2, 4):
+                endpoints = [0 if base == 2 else 11, 5 + row['cell']['upper'][0]]
+            self.assertEqual(stratum, {'dimension': int(base % 2 == 0),
+                                       'closure': sorted([i, *endpoints])})
+            self.assertEqual(row['closure'], stratum['closure'])
+
+    def test_square_fibers_identically_zero_radicand(self):
+        report, _ = self.certificate([
+            [[0, 2, 0, '1/3'], [0, 0, 2, '2/5'], [0, 0, 0, -1]],
+            [[0, 2, 0, 1], [0, 0, 0, -3]],
+        ], '--stratify', script='intersection')
+        self.assertEqual(report['route'], 'square_fibers')
+        self.assertEqual(report['strata'], [{'dimension': 1, 'closure': [0]},
+                                           {'dimension': 1, 'closure': [1]}])
+        self.assertEqual(len({row['component'] for row in report['cells']}), 2)
 
     def test_fourth_power_height(self):
         report, _ = self.certificate([

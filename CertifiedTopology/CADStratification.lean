@@ -93,8 +93,7 @@ def preferredSample (model : RealModel K) (f : Prenex K n) (p : ExactPoint model
   | .matrix a =>
     if h : a.atSample p = true then some ⟨p,(a.atSample_correct p).mp h⟩
     else firstSample model (.matrix a)
-  | .exists_ a => firstSample model (.exists_ a)
-  | .forall_ a => firstSample model (.forall_ a)
+  | f => firstSample model f
 
 private theorem preferredSample_exists (model : RealModel K) (f : Prenex K n) (p : ExactPoint model n)
     {x : Fin n → ℝ} (hx : x ∈ f.carrier model) : (preferredSample model f p).isSome = true := by
@@ -104,8 +103,7 @@ private theorem preferredSample_exists (model : RealModel K) (f : Prenex K n) (p
     split
     · rfl
     · exact firstSample_exists model (.matrix a) hx
-  | exists_ a => exact firstSample_exists model (.exists_ a) hx
-  | forall_ a => exact firstSample_exists model (.forall_ a) hx
+  | _ => exact firstSample_exists model _ hx
 
 def makeStratum (c : ComputableCAD.Cell model n) (wall : Prenex K n)
     (closed : IsClosed (wall.carrier model)) : Option (Stratum model n) := by
@@ -431,8 +429,7 @@ theorem unique (x : Fin n → ℝ) :
 def checkContainment (b : Stratum model n) (f : Prenex K n) : Bool :=
   match f with
   | .matrix g => g.atSample b.sample
-  | .exists_ g => b.description.inside model (.exists_ g)
-  | .forall_ g => b.description.inside model (.forall_ g)
+  | f => b.description.inside model f
 
 private theorem checkContainment_correct (b : Stratum model n) (f : Prenex K n)
     (h : b.carrier ⊆ f.carrier model ∨ Disjoint b.carrier (f.carrier model))
@@ -446,8 +443,7 @@ private theorem checkContainment_correct (b : Stratum model n) (f : Prenex K n)
     change b.sample.value ∈ (Prenex.matrix g).carrier model ↔ _
     exact ⟨fun hm => h.elim (fun hs => hs hx) (fun hdis => (disjoint_left.mp hdis b.sample_mem hm).elim),
       fun hm => alt.mpr hm b.sample_mem⟩
-  | exists_ g => exact (Prenex.inside_correct model _ _).trans alt
-  | forall_ g => exact (Prenex.inside_correct model _ _).trans alt
+  | _ => exact (Prenex.inside_correct model _ _).trans alt
 
 def incidenceRow (i : Fin s.strata.length) : Fin s.strata.length → Bool :=
   if s.strata.length ≤ 1 || (s.strata.get i).dimension == 0 then fun j => i == j

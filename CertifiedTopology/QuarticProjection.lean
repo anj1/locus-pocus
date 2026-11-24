@@ -174,6 +174,27 @@ noncomputable def gcdDecision (f : Polynomial R) (m : ℕ) :
       (gcdDecision g (n + 1) n (pseudoRemainder (n + 1) g (m + 1 - (n + 1)) f))
 termination_by n _ => n
 
+theorem pseudoRemainder_common [Nontrivial R] (φ : R →+* F) (f g : Polynomial R)
+    (n k : ℕ) (hn : 0 < n) (hf : f.natDegree < n+k) (hg : g.natDegree ≤ n)
+    (h : φ (g.coeff n) ≠ 0) (a : Polynomial F) :
+    (a ∣ g.map φ ∧ a ∣ (pseudoRemainder n g k f).map φ) ↔ (a ∣ f.map φ ∧ a ∣ g.map φ) := by
+  rw [pseudoRemainder_eq]
+  obtain ⟨he, _⟩ := pseudoDiv_map_spec φ n k f g hn hf hg
+  have hu : IsUnit (C (φ (g.coeff n)) ^ k) :=
+    (isUnit_C.mpr (isUnit_iff_ne_zero.mpr h)).pow k
+  constructor
+  · rintro ⟨ha, hr⟩
+    exact ⟨hu.dvd_mul_left.mp (he.symm ▸ dvd_add (dvd_mul_of_dvd_right ha _) hr), ha⟩
+  · rintro ⟨ha, hb⟩
+    refine ⟨hb, ?_⟩
+    have eqr : (pseudoDiv n g k f).2.map φ =
+        C (φ (g.coeff n)) ^ k * f.map φ -
+          (pseudoDiv n g k f).1.map φ * g.map φ := by
+      change C (φ (g.coeff n)) ^ k * f.map φ = _ at he
+      linear_combination -he
+    rw [eqr]
+    exact dvd_sub (hu.dvd_mul_left.mpr ha) (dvd_mul_of_dvd_right hb _)
+
 theorem gcdDecision_spec [Nontrivial R] [DecidableEq F] (φ : R →+* F) (f g : Polynomial R) (m n : ℕ)
     (hf : f.natDegree ≤ m) (hg : g.natDegree ≤ n) :
     CommonDivisors (f.map φ) (g.map φ) (((gcdDecision f m n g).run φ).map φ) := by
@@ -207,21 +228,8 @@ theorem gcdDecision_spec [Nontrivial R] [DecidableEq F] (φ : R →+* F) (f g : 
       have H := ih g (pseudoDiv (n+1) g k f).2 (n+1) hg (by omega)
       intro a
       rw [H]
-      obtain ⟨he, _⟩ := pseudoDiv_map_spec φ (n+1) k f g (by omega) hb hg
-      have hu : IsUnit (C (φ (g.coeff (n+1))) ^ k) :=
-        (isUnit_C.mpr (isUnit_iff_ne_zero.mpr h)).pow k
-      constructor
-      · rintro ⟨ha, hr⟩
-        exact ⟨hu.dvd_mul_left.mp (he.symm ▸ dvd_add (dvd_mul_of_dvd_right ha _) hr), ha⟩
-      · rintro ⟨ha, hb⟩
-        refine ⟨hb, ?_⟩
-        have eqr : (pseudoDiv (n+1) g k f).2.map φ =
-            C (φ (g.coeff (n+1))) ^ k * f.map φ -
-              (pseudoDiv (n+1) g k f).1.map φ * g.map φ := by
-          change C (φ (g.coeff (n+1))) ^ k * f.map φ = _ at he
-          linear_combination -he
-        rw [eqr]
-        exact dvd_sub (hu.dvd_mul_left.mpr ha) (dvd_mul_of_dvd_right hb _)
+      rw [← pseudoRemainder_eq]
+      exact pseudoRemainder_common φ f g (n+1) k (by omega) hb hg h a
 
 
 noncomputable def degreeDecision : ℕ → Polynomial R → Decision R (Option (Polynomial R × ℕ))
@@ -345,6 +353,56 @@ noncomputable def squarefreeDecision (f : Polynomial R) (n : ℕ) : Decision R (
           | some (a, e+1) =>
             .leaf (.roots (pseudoDiv (e+1) a (d+2-(e+1)) g).1 (d+1-(e+1)))
 
+theorem squarefreeFromGCD_spec [Nontrivial R] [DecidableEq F] [CharZero F] (φ : R →+* F)
+    (g h : Polynomial R) (d : ℕ) (hg : g.natDegree ≤ d+1) (hdeg : (g.map φ).natDegree = d+1)
+    (hgn : g.map φ ≠ 0) (hh : CommonDivisors (g.map φ) (g.map φ).derivative (h.map φ)) :
+    Fiber.Spec φ (g.map φ)
+        ((match (degreeDecision h.natDegree h).run φ with
+          | none => Decision.leaf Fiber.empty
+          | some (_, 0) => Decision.leaf (Fiber.roots g (d+1))
+          | some (a, e+1) =>
+            Decision.leaf (Fiber.roots (pseudoDiv (e+1) a (d+2-(e+1)) g).1 (d+1-(e+1)))).run φ) := by
+  have hh0 : h.map φ ≠ 0 := fun hz => hgn (hh.eq_zero_iff.mp hz).1
+  have hc := degreeDecision_spec φ h h.natDegree le_rfl
+  cases hd : (degreeDecision h.natDegree h).run φ with
+  | none =>
+    simp only [hd] at hc
+    exact (hh0 hc).elim
+  | some v =>
+    obtain ⟨a,e⟩ := v
+    simp only [hd] at hc
+    obtain ⟨ae, ha, hal, had⟩ := hc
+    cases e with
+    | zero =>
+      change Fiber.Spec φ (g.map φ) (Fiber.roots g (d+1))
+      exact ⟨hdeg, hgn, fun _ => Iff.rfl,
+        simple_of_constant_derivativeGCD hh (ae ▸ had) hh0⟩
+    | succ e =>
+      simp only [Decision.run, Fiber.Spec]
+      let k := d+2-(e+1)
+      let qr := pseudoDiv (e+1) a k g
+      obtain ⟨hqr, hr⟩ := pseudoDiv_map_spec φ (e+1) k g a (by omega) (by omega) ha
+      have hdvd : a.map φ ∣ qr.2.map φ := by
+        have hdiv : a.map φ ∣ g.map φ := ae.symm ▸ hh.left
+        have eqr : qr.2.map φ = C (φ (a.coeff (e+1)))^k * g.map φ - qr.1.map φ * a.map φ := by
+          change C (φ (a.coeff (e+1)))^k * g.map φ = _ at hqr
+          linear_combination -hqr
+        rw [eqr]
+        exact dvd_sub (dvd_mul_of_dvd_right hdiv _) (dvd_mul_left _ _)
+      have hzero : qr.2.map φ = 0 := eq_zero_of_dvd_of_natDegree_lt hdvd (had.symm ▸ hr)
+      have eqr : C ((φ (a.coeff (e+1)))^k) * g.map φ = qr.1.map φ * h.map φ := by
+        rw [Polynomial.C_pow, ← ae, ← add_zero (qr.1.map φ * a.map φ), ← hzero]
+        exact hqr
+      have hn := pow_ne_zero k hal
+      obtain ⟨hq, hroot, hsimple⟩ :=
+        quotient_roots hn hgn (derivative_ne_zero.mpr (by omega)) hh eqr
+      refine ⟨?_, hq, hroot, hsimple⟩
+      have hdegrees := congrArg natDegree eqr
+      rw [natDegree_mul (C_ne_zero.mpr hn) hgn, natDegree_C, zero_add,
+        natDegree_mul hq hh0, hdeg, ← ae, had] at hdegrees
+      change (qr.1.map φ).natDegree = d+1-(e+1)
+      omega
+
 theorem squarefreeDecision_spec [Nontrivial R] [DecidableEq F] [CharZero F] (φ : R →+* F)
     (f : Polynomial R) (n : ℕ) (hf : f.natDegree ≤ n) :
     Fiber.Spec φ (f.map φ) ((squarefreeDecision f n).run φ) := by
@@ -372,53 +430,8 @@ theorem squarefreeDecision_spec [Nontrivial R] [DecidableEq F] [CharZero F] (φ 
       have hh : CommonDivisors (g.map φ) (g.map φ).derivative (h.map φ) := by
         simpa only [h, derivative_map] using gcdDecision_spec φ g g.derivative (d+1) d
           hg ((natDegree_derivative_le g).trans (by omega))
-      have hh0 : h.map φ ≠ 0 := fun hz => hgn (hh.eq_zero_iff.mp hz).1
-      have hc := degreeDecision_spec φ h h.natDegree le_rfl
-      change Fiber.Spec φ (f.map φ)
-        ((match (degreeDecision h.natDegree h).run φ with
-          | none => Decision.leaf Fiber.empty
-          | some (_, 0) => Decision.leaf (Fiber.roots g (d+1))
-          | some (a, e+1) =>
-            Decision.leaf (Fiber.roots (pseudoDiv (e+1) a (d+2-(e+1)) g).1 (d+1-(e+1)))).run φ)
       rw [← eq]
-      cases hd : (degreeDecision h.natDegree h).run φ with
-      | none =>
-        simp only [hd] at hc
-        exact (hh0 hc).elim
-      | some v =>
-        obtain ⟨a,e⟩ := v
-        simp only [hd] at hc
-        obtain ⟨ae, ha, hal, had⟩ := hc
-        cases e with
-        | zero =>
-          change Fiber.Spec φ (g.map φ) (Fiber.roots g (d+1))
-          exact ⟨hdeg, hgn, fun _ => Iff.rfl,
-            simple_of_constant_derivativeGCD hh (ae ▸ had) hh0⟩
-        | succ e =>
-          simp only [Decision.run, Fiber.Spec]
-          let k := d+2-(e+1)
-          let qr := pseudoDiv (e+1) a k g
-          obtain ⟨hqr, hr⟩ := pseudoDiv_map_spec φ (e+1) k g a (by omega) (by omega) ha
-          have hdvd : a.map φ ∣ qr.2.map φ := by
-            have hdiv : a.map φ ∣ g.map φ := ae.symm ▸ hh.left
-            have eqr : qr.2.map φ = C (φ (a.coeff (e+1)))^k * g.map φ - qr.1.map φ * a.map φ := by
-              change C (φ (a.coeff (e+1)))^k * g.map φ = _ at hqr
-              linear_combination -hqr
-            rw [eqr]
-            exact dvd_sub (dvd_mul_of_dvd_right hdiv _) (dvd_mul_left _ _)
-          have hzero : qr.2.map φ = 0 := eq_zero_of_dvd_of_natDegree_lt hdvd (had.symm ▸ hr)
-          have eqr : C ((φ (a.coeff (e+1)))^k) * g.map φ = qr.1.map φ * h.map φ := by
-            rw [Polynomial.C_pow, ← ae, ← add_zero (qr.1.map φ * a.map φ), ← hzero]
-            exact hqr
-          have hn := pow_ne_zero k hal
-          obtain ⟨hq, hroot, hsimple⟩ :=
-            quotient_roots hn hgn (derivative_ne_zero.mpr (by omega)) hh eqr
-          refine ⟨?_, hq, hroot, hsimple⟩
-          have hdegrees := congrArg natDegree eqr
-          rw [natDegree_mul (C_ne_zero.mpr hn) hgn, natDegree_C, zero_add,
-            natDegree_mul hq hh0, hdeg, ← ae, had] at hdegrees
-          change (qr.1.map φ).natDegree = d+1-(e+1)
-          omega
+      exact squarefreeFromGCD_spec φ g h d hg hdeg hgn hh
 
 /-- All common zeros, including nullified equations, are classified by
     specializing the decisions made over the coefficient ring. -/

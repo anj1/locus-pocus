@@ -110,25 +110,15 @@ theorem closureFormula_correct (model : RealModel K) (c : Code K n)
   · simp [he]
 
 def overlapFormula (model : RealModel K) (a b : Code K n) : Prenex K n :=
-  .forall_ ((Prenex.matrix (nonpositive n)).either ((near model a).both (near model b)))
+  (closureFormula model a).both (closureFormula model b)
 
 theorem overlapFormula_correct (model : RealModel K) (a b : Code K n)
     (ha : ComputableCAD.RegularCode model a) (hb : ComputableCAD.RegularCode model b)
     (x : Fin n → ℝ) :
     (overlapFormula model a b).holds model x ↔ x ∈ closure (a.carrier model) ∩ closure (b.carrier model) := by
-  simp only [mem_inter_iff, Metric.mem_closure_iff]
-  change (∀ e : ℝ, (Prenex.either (.matrix (nonpositive n)) ((near model a).both (near model b))).holds
-    model (Fin.snoc x e)) ↔ _
-  rw [← forall_and]
-  apply forall_congr'
-  intro e
-  rw [Prenex.either_correct, Prenex.both_correct,
-    show (Prenex.matrix (nonpositive n) : Prenex K (n+1)).holds model (Fin.snoc x e) ↔ ¬ 0 < e from
-      nonpositive_correct model x e, ← forall_and]
-  by_cases he : 0 < e
-  · simp only [he, not_true_eq_false, false_or, true_implies,
-      near_correct model a ha x he, near_correct model b hb x he]
-  · simp [he]
+  unfold overlapFormula
+  rw [Prenex.both_correct, mem_inter_iff, closureFormula_correct model a ha,
+    closureFormula_correct model b hb]
 
 def closuresMeet (model : RealModel K) (a b : Code K n) : Bool :=
   Prenex.decideSentence model

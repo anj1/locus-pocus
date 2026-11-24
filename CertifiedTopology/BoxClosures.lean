@@ -18,6 +18,7 @@ def SignFormula.atSample (p : ExactPoint model n) : SignFormula K n → Bool
   | .not f => !(atSample p f)
   | .and f g => atSample p f && atSample p g
   | .or f g => atSample p f || atSample p g
+  | .rootCount q cut k => ComputableCAD.rootCountAt p q cut == k
 
 theorem SignFormula.atSample_correct (p : ExactPoint model n) (f : SignFormula K n) :
     f.atSample p = true ↔ f.holds model p.value := by
@@ -29,6 +30,7 @@ theorem SignFormula.atSample_correct (p : ExactPoint model n) (f : SignFormula K
   | not f ih => simp [atSample, holds, ← ih]
   | and f g ih jh => simp [atSample,holds,ih,jh]
   | or f g ih jh => simp [atSample,holds,ih,jh]
+  | rootCount q cut k => rw [atSample, holds, beq_iff_eq, ComputableCAD.rootCountAt_correct]
 
 def compareLe (model : RealModel K) (a b : Root model) : Bool :=
   let sample := (ExactPoint.origin model).extend (rootSample model a).val

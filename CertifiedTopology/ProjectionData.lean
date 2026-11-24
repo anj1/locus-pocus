@@ -101,7 +101,7 @@ def pseudoRemainder (n : ℕ) (g : PolynomialData R) :
   | 0, f => f
   | k+1, f => pseudoRemainder n g k (cancelLead (n+k) n f g)
 
-private theorem pseudoDiv_polynomial (n k : ℕ) (f g : PolynomialData R) :
+theorem pseudoDiv_polynomial (n k : ℕ) (f g : PolynomialData R) :
     (pseudoDiv n g k f).map PolynomialData.polynomial PolynomialData.polynomial =
       Quartic.pseudoDiv n g.polynomial k f.polynomial := by
   induction k generalizing f with
@@ -113,7 +113,7 @@ private theorem pseudoDiv_polynomial (n k : ℕ) (f g : PolynomialData R) :
       map_pow PolynomialData.embedding p k
     simp [pseudoDiv, Quartic.pseudoDiv, hm, ← hh]
 
-private theorem pseudoRemainder_polynomial (n k : ℕ) (f g : PolynomialData R) :
+theorem pseudoRemainder_polynomial (n k : ℕ) (f g : PolynomialData R) :
     (pseudoRemainder n g k f).polynomial = Quartic.pseudoRemainder n g.polynomial k f.polynomial := by
   induction k generalizing f with
   | zero => rfl

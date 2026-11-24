@@ -10,4 +10,5 @@ public import CertifiedTopology.QuarticComponents
 public import CertifiedTopology.QuadricIntersection
 public import CertifiedTopology.QuadricComponents
 public import CertifiedTopology.PowerGraph
+public import CertifiedTopology.SquareFibers
 public import CertifiedTopology.Trivialization

@@ -27,56 +27,17 @@ theorem rootAt_correct (model : RealModel K) (x : Fin m → ℝ)
   simp only [Function.comp_apply, Multi.eval_coordinate, e, Multi.evalHom_snoc, IsRoot.def]
   exact Iff.of_eq (congrArg (· = 0) (PolynomialData.evalHom_correct _ _ p))
 
-def below {m : ℕ} (i j : Fin m) : SignFormula K m :=
-  .atom (Multi.coordinate i - Multi.coordinate j) .below
-
-theorem below_correct (model : RealModel K) (x : Fin m → ℝ) (i j : Fin m) :
-    (below i j).holds model x ↔ x i < x j := by
-  simp [below, SignFormula.holds, side_below]
-
-/-- There are at least k distinct roots strictly below the displayed coordinate.
-    Witnesses are introduced in decreasing order. -/
-def atLeast (p : ComputableCAD.Poly K n) : (k : ℕ) → {m : ℕ} →
-    (Fin n → Fin m) → Fin m → Prenex K m
-  | 0, _, _, _ => .matrix (.truth true)
-  | k+1, m, base, bound =>
-    let b := Fin.castSucc ∘ base
-    let r := Fin.last m
-    .exists_ (Prenex.matrixAnd (.and (rootAt p b r) (below r bound.castSucc)) (atLeast p k b r))
-
-theorem atLeast_correct (model : RealModel K) (p : ComputableCAD.Poly K n) :
-    (k : ℕ) → {m : ℕ} → (base : Fin n → Fin m) → (z : Fin m) → (x : Fin m → ℝ) →
-    (h : specialized model p (x ∘ base) ≠ 0) →
-    (atLeast p k base z).holds model x ↔ k ≤ countBelow (sortedRoots (specialized model p (x ∘ base))) (x z)
-  | 0, _, _, _, _, _ => by simp [atLeast, Prenex.holds, SignFormula.holds]
-  | k+1, m, base, z, x, h => by
-    change (∃ t : ℝ, (Prenex.matrixAnd _ _).holds model (Fin.snoc x t)) ↔ _
-    rw [countBelow_succ (sortedRoots_order _)]
-    apply exists_congr
-    intro t
-    let b := Fin.castSucc ∘ base
-    let r := Fin.last m
-    have e : Fin.snoc x t ∘ b = x ∘ base := by
-      funext i
-      exact @Fin.snoc_castSucc m (fun _ => ℝ) t x (base i)
-    rw [Prenex.matrixAnd_correct, SignFormula.holds, rootAt_correct, below_correct]
-    rw [atLeast_correct model p k b r _ (e.symm ▸ h)]
-    rw [e, Fin.snoc_last, Fin.snoc_castSucc, mem_sortedRoots h]
-    exact and_assoc
-
-def rankedRow (p : ComputableCAD.Poly K n) (i : ℕ) (base : Fin n → Fin m) (z : Fin m) :
-    Prenex K m :=
+def rankedRow (p : Poly K n) (i : ℕ) (base : Fin n → Fin m) (z : Fin m) : Prenex K m :=
   let test := rootAt p base z
   let parity := if i % 2 = 1 then test else .not test
-  Prenex.matrixAnd parity ((atLeast p (i / 2) base z).both (atLeast p (i / 2 + 1) base z).neg)
+  .matrix (.and parity (.rootCount (SignFormula.renamePoly p base) (Multi.coordinate z) (i / 2)))
 
-theorem rankedRow_correct (model : RealModel K) (p : ComputableCAD.Poly K n) (i : ℕ)
+theorem rankedRow_correct (model : RealModel K) (p : Poly K n) (i : ℕ)
     (base : Fin n → Fin m) (z : Fin m) (x : Fin m → ℝ)
     (hn : specialized model p (x ∘ base) ≠ 0) :
     (rankedRow p i base z).holds model x ↔ rowIndex (sortedRoots (specialized model p (x ∘ base))) (x z) = i := by
-  unfold rankedRow
-  rw [Prenex.matrixAnd_correct, Prenex.both_correct, Prenex.neg_correct,
-    atLeast_correct model p _ base z x hn, atLeast_correct model p _ base z x hn]
+  simp only [rankedRow, Prenex.holds, SignFormula.holds.eq_4, SignFormula.holds.eq_6,
+    SignFormula.specialized_renamePoly, Multi.eval_coordinate]
   have test := rootAt_correct model x p base z
   unfold rowIndex
   by_cases hr : (specialized model p (x ∘ base)).IsRoot (x z)
@@ -86,17 +47,21 @@ theorem rankedRow_correct (model : RealModel K) (p : ComputableCAD.Poly K n) (i 
     · simp only [hi, ite_true, ht, true_and, hm]
       omega
     · rw [ite_eq_right hi]
-      change (¬ (rootAt p base z).holds model x ∧ _) ↔ _
-      simp only [ht, not_true_eq_false, false_and, hm, ite_true]
-      exact ⟨False.elim, fun h => by omega⟩
+      simp only [SignFormula.holds.eq_3, ht, not_true_eq_false, false_and, hm, ite_true]
+      rw [false_iff]
+      intro e
+      have := congrArg (fun k : ℕ => k % 2) e
+      omega
   · have hm := mt (mem_sortedRoots hn (x z)).mp hr
     have ht := mt test.mp hr
     by_cases hi : i % 2 = 1
     · simp only [hi, ite_true, ht, false_and, hm, ite_false]
-      exact ⟨False.elim, fun h => by omega⟩
+      rw [false_iff]
+      intro e
+      have := congrArg (fun k : ℕ => k % 2) e
+      omega
     · rw [ite_eq_right hi]
-      change (¬ (rootAt p base z).holds model x ∧ _) ↔ _
-      simp only [ht, not_false_eq_true, true_and, hm, ite_false, add_zero]
+      simp only [SignFormula.holds.eq_3, ht, not_false_eq_true, true_and, hm, ite_false, add_zero]
       omega
 
 def monomialRow (i : ℕ) (z : Fin m) : SignFormula K m :=

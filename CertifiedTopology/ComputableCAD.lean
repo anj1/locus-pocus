@@ -1,7 +1,8 @@
 module
 
 public import CertifiedTopology.MovingRoots
-public import CertifiedTopology.PrunedProjection
+public import CertifiedTopology.PrimitiveProjection
+public import CertifiedTopology.RootUnion
 public import CertifiedTopology.CADCoordinates
 public import Mathlib.Data.List.GetD
 
@@ -64,11 +65,11 @@ abbrev Poly (K : Type) [Field K] [LinearOrder K] (n : ℕ) :=
   PolynomialData (Multi K n)
 
 def knownZero (p : Multi K n) : Option Bool :=
-  (Multi.constantValue p).map (fun a => decide (a = 0))
+  PrimitiveProjection.known p
 
 theorem knownZero_correct {F : Type} [Field F] {b : Bool} (φ : K →+* F) (x : Fin n → F)
     (p : Multi K n) (h : knownZero p = some b) : Multi.evalHom φ x p = 0 ↔ b = true := by
-  unfold knownZero at h
+  unfold knownZero PrimitiveProjection.known at h
   cases e : Multi.constantValue p with
   | none => simp [e] at h
   | some a =>
@@ -76,19 +77,29 @@ theorem knownZero_correct {F : Type} [Field F] {b : Bool} (φ : K →+* F) (x : 
     rw [← h, Multi.constantValue_correct φ x p e, map_eq_zero_iff _ φ.injective, decide_eq_true_eq]
 
 def singleProgram (p : Poly K n) : Decision (Multi K n) (FiberData (Multi K n)) :=
-  ProjectionData.pruneSquarefree knownZero p p.natDegree
+  PrimitiveProjection.squarefree p
 
 def pairProgram (p q : Poly K n) : Decision (Multi K n) (FiberData (Multi K n)) :=
-  ProjectionData.pruneFiber knownZero p q
+  if p = q then singleProgram p
+  else if p.natDegree = 0 then
+    ProjectionData.guard knownZero (p.coefficient 0) (fun _ => singleProgram q) (fun _ => .leaf .empty)
+  else if q.natDegree = 0 then
+    ProjectionData.guard knownZero (q.coefficient 0) (fun _ => singleProgram p) (fun _ => .leaf .empty)
+  else PrimitiveProjection.fiber p q
 
+/-- Degree-zero and repeated inputs already have all their tests in the single programs.
+    Each remaining pair contributes tests in first-occurrence order. -/
 def rawTests (ps : List (Poly K n)) : List (Multi K n) :=
   let distinct := ps.dedup
-  (distinct.flatMap fun p => (singleProgram p).tests ++
-    distinct.flatMap fun q => (pairProgram p q).tests).dedup
+  let varying := (distinct.filter (fun p => p.natDegree != 0)).map fun p => (p, ps.idxOf p)
+  ((distinct.flatMap fun p => (singleProgram p).tests) ++
+    (varying.flatMap fun (p, i) =>
+      ((varying.filter fun q => i < q.2).flatMap
+        fun q => (pairProgram p q.1).tests))).dedup
 
 def normalize (p : Multi K n) : Multi K n :=
   let a := Multi.leadingScalar p
-  if a = 0 then p else Multi.constant a⁻¹ * p
+  if a = 0 ∨ a = 1 then p else Multi.scale a⁻¹ p
 
 theorem normalize_zero {F : Type} [Field F] (φ : K →+* F) (x : Fin n → F) (p : Multi K n) :
     Multi.evalHom φ x (normalize p) = 0 ↔ Multi.evalHom φ x p = 0 := by
@@ -96,66 +107,222 @@ theorem normalize_zero {F : Type} [Field F] (φ : K →+* F) (x : Fin n → F) (
   dsimp only
   split
   · rfl
-  · simp_all [mul_eq_zero, map_eq_zero_iff _ φ.injective]
+  · simp_all [Multi.scale_eq_constant_mul, mul_eq_zero, map_eq_zero_iff _ φ.injective]
 
-def isPowerOf (p q : Multi K n) : Bool :=
-  let k := Multi.totalDegree p / Multi.totalDegree q
-  1 < k && decide (normalize (q^k) = p)
+/-- Keep the degree and an exact evaluation for each normalized candidate.
+    The evaluation rejects impossible powers before expanding them. -/
+structure ProjectionTest (K : Type) [Field K] [LinearOrder K] (n : ℕ) where
+  polynomial : Multi K n
+  degree : ℕ
+  value : K
 
-def representative (pool : List (Multi K n)) (p : Multi K n) : Multi K n :=
-  let r := normalize p
-  (pool.find? (isPowerOf r)).getD r
+def ProjectionTest.ofPolynomial (p : Multi K n) : ProjectionTest K n :=
+  ⟨p, Multi.totalDegree p, Multi.evalHom (RingHom.id K) (fun i => (i.val + 2 : ℕ)) p⟩
+
+def ProjectionTest.isPowerOf (p q : ProjectionTest K n) : Bool :=
+  let k := p.degree / q.degree
+  1 < k && p.degree % q.degree == 0 && p.value == q.value^k &&
+    decide (q.polynomial^k = p.polynomial)
+
+def representative (pool : List (ProjectionTest K n)) (p : ProjectionTest K n) : Multi K n :=
+  ((pool.find? p.isPowerOf).map ProjectionTest.polynomial).getD p.polynomial
 
 theorem representative_zero {F : Type} [Field F] (φ : K →+* F) (x : Fin n → F)
-    (pool : List (Multi K n)) (p : Multi K n) :
-    Multi.evalHom φ x (representative pool p) = 0 ↔ Multi.evalHom φ x p = 0 := by
+    (pool : List (ProjectionTest K n)) (p : ProjectionTest K n) :
+    Multi.evalHom φ x (representative pool p) = 0 ↔ Multi.evalHom φ x p.polynomial = 0 := by
   unfold representative
-  dsimp only
-  cases he : pool.find? (isPowerOf (normalize p)) with
-  | none => exact normalize_zero φ x p
+  cases he : pool.find? p.isPowerOf with
+  | none => rfl
   | some q =>
     have h := List.find?_some he
-    simp only [isPowerOf, Bool.and_eq_true, decide_eq_true_eq] at h
-    have hp := normalize_zero φ x (q ^ (Multi.totalDegree (normalize p) / Multi.totalDegree q))
-    rw [h.2, map_pow, pow_eq_zero_iff (show Multi.totalDegree (normalize p) / Multi.totalDegree q ≠ 0 by omega)]
-      at hp
-    exact hp.symm.trans (normalize_zero φ x p)
+    simp only [ProjectionTest.isPowerOf, Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [Option.map_some, Option.getD_some, ← h.2, map_pow]
+    exact (pow_eq_zero_iff (by omega)).symm
 
-def testPool (ps : List (Poly K n)) : List (Multi K n) :=
-  ((rawTests ps).map normalize).dedup.mergeSort (fun a b => Multi.totalDegree a ≤ Multi.totalDegree b)
+def prepareTests (tests : List (Multi K n)) : List (ProjectionTest K n) :=
+  ((tests.dedup.map normalize).dedup).map ProjectionTest.ofPolynomial
+
+def testPool (tests : List (ProjectionTest K n)) : List (ProjectionTest K n) :=
+  tests.mergeSort (fun a b => a.degree ≤ b.degree)
+
+def testFactors (p : Multi K n) : List (Multi K n) :=
+  ((ProjectionFactors.factors (Multi.totalDegree p) p).val.map normalize).dedup
+
+theorem testFactors_zero {F : Type} [Field F] (φ : K →+* F) (x : Fin n → F) (p : Multi K n) :
+    Multi.evalHom φ x p = 0 ↔ ∃ q ∈ testFactors p, Multi.evalHom φ x q = 0 := by
+  let fs := ProjectionFactors.factors (Multi.totalDegree p) p
+  have prod (ps : List (Multi K n)) :
+      Multi.evalHom φ x ps.prod = 0 ↔ ∃ q ∈ ps, Multi.evalHom φ x q = 0 := by
+    induction ps with
+    | nil => simp
+    | cons q ps ih => simp [mul_eq_zero, ih]
+  conv_lhs => rw [← fs.property]
+  rw [prod]
+  simp only [testFactors,List.mem_dedup,List.mem_map]
+  constructor
+  · rintro ⟨a,ha,hz⟩
+    exact ⟨normalize a,⟨a,ha,rfl⟩,(normalize_zero φ x a).mpr hz⟩
+  · rintro ⟨_,⟨a,ha,rfl⟩,hz⟩
+    exact ⟨a,ha,(normalize_zero φ x a).mp hz⟩
+
+def reduceTests (tests : List (Multi K n)) : List (Multi K n) :=
+  let prepared := prepareTests tests
+  let pool := testPool prepared
+  (((prepared.map (representative pool)).dedup).flatMap testFactors).dedup
 
 def project (ps : List (Poly K n)) : List (Multi K n) :=
-  ((rawTests ps).map (representative (testPool ps))).dedup
+  reduceTests (rawTests ps)
 
 theorem single_tests {ps : List (Poly K n)} {p : Poly K n} (hp : p ∈ ps)
     {c : Multi K n} (h : c ∈ (singleProgram p).tests) : c ∈ rawTests ps :=
-  List.mem_dedup.mpr (List.mem_flatMap.mpr ⟨p,List.mem_dedup.mpr hp,List.mem_append_left _ h⟩)
+  List.mem_dedup.mpr (List.mem_append_left _ (List.mem_flatMap.mpr ⟨p,List.mem_dedup.mpr hp,h⟩))
+
+private theorem constant_pair_tests {ps : List (Poly K n)} {p q : Poly K n}
+    (hp : p ∈ ps) (hq : q ∈ ps) (degree : p.natDegree = 0) {c : Multi K n}
+    (h : c ∈ (ProjectionData.guard knownZero (p.coefficient 0)
+      (fun _ => singleProgram q) (fun _ => .leaf .empty)).tests) : c ∈ rawTests ps := by
+  unfold ProjectionData.guard at h
+  cases hz : knownZero (p.coefficient 0) with
+  | none =>
+    simp only [hz, Decision.tests, List.append_nil, List.mem_cons] at h
+    rcases h with rfl | hc
+    · apply single_tests hp
+      rw [singleProgram, PrimitiveProjection.squarefree, degree, ProjectionData.pruneDegree,
+        ProjectionData.guard, show PrimitiveProjection.known _ = none from hz]
+      exact List.mem_cons_self
+    · exact single_tests hq hc
+  | some value =>
+    cases value with
+    | false => simp only [hz, Decision.tests, List.not_mem_nil] at h
+    | true => exact single_tests hq (by simpa only [hz] using h)
 
 theorem pair_tests {ps : List (Poly K n)} {p q : Poly K n} (hp : p ∈ ps) (hq : q ∈ ps)
-    {c : Multi K n} (h : c ∈ (pairProgram p q).tests) : c ∈ rawTests ps :=
-  List.mem_dedup.mpr (List.mem_flatMap.mpr ⟨p,List.mem_dedup.mpr hp,
-    List.mem_append_right _ (List.mem_flatMap.mpr ⟨q,List.mem_dedup.mpr hq,h⟩)⟩)
+    (order : ps.idxOf p ≤ ps.idxOf q)
+    {c : Multi K n} (h : c ∈ (pairProgram p q).tests) : c ∈ rawTests ps := by
+  by_cases eq : p = q
+  · exact single_tests hp (by simpa only [pairProgram, ite_eq_left eq] using h)
+  by_cases dp : p.natDegree = 0
+  · exact constant_pair_tests hp hq dp (by simpa only [pairProgram, ite_eq_right eq, ite_eq_left dp] using h)
+  by_cases dq : q.natDegree = 0
+  · exact constant_pair_tests hq hp dq (by simpa only [pairProgram, ite_eq_right eq, ite_eq_right dp, ite_eq_left dq] using h)
+  have lt : ps.idxOf p < ps.idxOf q := lt_of_le_of_ne order (fun e => eq (by
+    have same := congrArg (fun i => ps[i]?) e
+    rwa [List.getElem?_idxOf hp, List.getElem?_idxOf hq, Option.some.injEq] at same))
+  apply List.mem_dedup.mpr
+  apply List.mem_append_right
+  apply List.mem_flatMap.mpr
+  refine ⟨(p, ps.idxOf p), ?_, List.mem_flatMap.mpr ⟨(q, ps.idxOf q), ?_, h⟩⟩
+  · exact List.mem_map_of_mem (by simp [hp, PolynomialData.natDegree_correct p ▸ dp])
+  · apply List.mem_filter.mpr
+    refine ⟨List.mem_map_of_mem ?_, decide_eq_true lt⟩
+    simp [hq, PolynomialData.natDegree_correct q ▸ dq]
 
 namespace Cell
 
-theorem branch {A : Type} (b : Cell model n) {ps : List (Poly K n)} (inv : b.Invariant (project ps))
-    (d : Decision (Multi K n) A) (tests : ∀ c ∈ d.tests, c ∈ rawTests ps) (x : b.carrier) :
+theorem branch_of_tests {A : Type} (b : Cell model n) {tests : List (Multi K n)}
+    (inv : b.Invariant (reduceTests tests)) (d : Decision (Multi K n) A)
+    (includes : ∀ c ∈ d.tests, c ∈ tests) (x : b.carrier) :
     d.run (Multi.evalHom model.hom x.val) = d.run (Multi.evalHom b.sample.coefficients b.sample.point) := by
   apply ProjectionData.QuarticDecision.run_zero_congr
   intro a ha
-  let value := representative (testPool ps) a
-  have hv : value ∈ project ps := List.mem_dedup.mpr (List.mem_map_of_mem (tests a ha))
-  have h := inv x.val x.property value hv
-  unfold Cell.sign at h
-  rw [AlgebraicRoot.map_side b.sample.model.hom b.sample.model.strictMono] at h
-  exact (representative_zero model.hom x.val _ _).symm.trans
-    ((side_congr (K := ℝ) h).2.1.trans ((map_eq_zero_iff _ b.sample.model.hom.injective).trans
-      (representative_zero b.sample.coefficients b.sample.point _ _)))
+  let candidate := ProjectionTest.ofPolynomial (normalize a)
+  let pool := testPool (prepareTests tests)
+  let value := representative pool candidate
+  have hm : candidate ∈ prepareTests tests :=
+    List.mem_map_of_mem (List.mem_dedup.mpr (List.mem_map_of_mem (List.mem_dedup.mpr (includes a ha))))
+  have uniform (q : Multi K n) (hq : q ∈ testFactors value) :
+      Multi.evalHom model.hom x.val q = 0 ↔ Multi.evalHom b.sample.coefficients b.sample.point q = 0 := by
+    have hv : q ∈ reduceTests tests := List.mem_dedup.mpr (List.mem_flatMap.mpr
+      ⟨value,List.mem_dedup.mpr (List.mem_map_of_mem hm),hq⟩)
+    have h := inv x.val x.property q hv
+    unfold Cell.sign at h
+    rw [AlgebraicRoot.map_side b.sample.model.hom b.sample.model.strictMono] at h
+    exact (side_congr (K := ℝ) h).2.1.trans (map_eq_zero_iff _ b.sample.model.hom.injective)
+  have zero_at {F : Type} [Field F] (φ : K →+* F) (s : Fin n → F) :
+      Multi.evalHom φ s a = 0 ↔ ∃ q ∈ testFactors value, Multi.evalHom φ s q = 0 :=
+    ((representative_zero φ s pool candidate).trans (normalize_zero φ s a)).symm.trans
+      (testFactors_zero φ s value)
+  rw [zero_at model.hom x.val,zero_at b.sample.coefficients b.sample.point]
+  exact exists_congr fun q => and_congr_right (uniform q)
+
+theorem branch {A : Type} (b : Cell model n) {ps : List (Poly K n)} (inv : b.Invariant (project ps))
+    (d : Decision (Multi K n) A) (tests : ∀ c ∈ d.tests, c ∈ rawTests ps) (x : b.carrier) :
+    d.run (Multi.evalHom model.hom x.val) = d.run (Multi.evalHom b.sample.coefficients b.sample.point) :=
+  b.branch_of_tests inv d tests x
 
 end Cell
 
 noncomputable abbrev specialized (model : RealModel K) (p : Poly K n) (x : Fin n → ℝ) :=
   p.polynomial.map (Multi.evalHom model.hom x)
+
+private theorem specialized_constant (p : Poly K n) (degree : p.natDegree = 0) (x : Fin n → ℝ) :
+    specialized model p x = C (Multi.evalHom model.hom x (p.coefficient 0)) := by
+  have h := PolynomialData.natDegree_correct p
+  rw [degree] at h
+  unfold specialized
+  rw [eq_C_of_natDegree_eq_zero h.symm, map_C]
+  rw [PolynomialData.coefficient_correct]
+
+private abbrev PairSpec (p q : Poly K n) (x : Fin n → ℝ) (z : ℝ)
+    (result : FiberData (Multi K n)) : Prop :=
+  match result with
+  | .line => ∀ t, (specialized model p x).IsRoot t ∧ (specialized model q x).IsRoot t
+  | .empty => ¬((specialized model p x).IsRoot z ∧ (specialized model q x).IsRoot z)
+  | .roots f d =>
+    (specialized model f x).natDegree = d ∧ specialized model f x ≠ 0 ∧
+    ((specialized model f x).IsRoot z ↔ (specialized model p x).IsRoot z ∧ (specialized model q x).IsRoot z) ∧
+    ((specialized model f x).IsRoot z → ¬(specialized model f x).derivative.IsRoot z)
+
+private theorem pair_spec (p q : Poly K n) (x : Fin n → ℝ) (z : ℝ) :
+    PairSpec (model := model) p q x z ((pairProgram p q).run (Multi.evalHom model.hom x)) := by
+  let _ := Multi.nontrivial (K := K) n
+  let ev := Multi.evalHom model.hom x
+  have sound := fun c b h => knownZero_correct model.hom x c (b := b) h
+  have single (a : Poly K n) (ha : ∀ t, (specialized model a x).IsRoot t ↔
+      (specialized model p x).IsRoot t ∧ (specialized model q x).IsRoot t) :
+      PairSpec (model := model) p q x z ((singleProgram a).run ev) := by
+    have spec : Fiber.Spec ev (specialized model a x) (((singleProgram a).run ev).interpret) := by
+      exact PrimitiveProjection.squarefree_spec ev sound a
+    cases h : (singleProgram a).run ev with
+    | line =>
+      simp only [h, FiberData.interpret, Fiber.Spec] at spec
+      intro t
+      exact (ha t).mp (by simp [spec, IsRoot.def])
+    | empty =>
+      simp only [h, FiberData.interpret, Fiber.Spec] at spec
+      exact mt (ha z).mpr (spec z)
+    | roots f d =>
+      simp only [h, FiberData.interpret, Fiber.Spec] at spec
+      exact ⟨spec.1, spec.2.1, (spec.2.2.1 z).trans (ha z), spec.2.2.2 z⟩
+  by_cases eq : p = q
+  · rw [pairProgram, ite_eq_left eq]
+    exact single p (by simp [eq])
+  by_cases dp : p.natDegree = 0
+  · rw [pairProgram, ite_eq_right eq, ite_eq_left dp, ProjectionData.run_guard _ _ sound]
+    by_cases h : ev (p.coefficient 0) = 0
+    · rw [ite_eq_left h]
+      exact single q (fun t => by
+        rw [specialized_constant p dp x, show Multi.evalHom model.hom x (p.coefficient 0) = 0 from h]
+        simp [IsRoot.def])
+    · rw [ite_eq_right h]
+      exact fun roots => h (by simpa [specialized_constant p dp x, IsRoot.def, ev] using roots.1)
+  by_cases dq : q.natDegree = 0
+  · rw [pairProgram, ite_eq_right eq, ite_eq_right dp, ite_eq_left dq, ProjectionData.run_guard _ _ sound]
+    by_cases h : ev (q.coefficient 0) = 0
+    · rw [ite_eq_left h]
+      exact single p (fun t => by
+        rw [specialized_constant q dq x, show Multi.evalHom model.hom x (q.coefficient 0) = 0 from h]
+        simp [IsRoot.def])
+    · rw [ite_eq_right h]
+      exact fun roots => h (by simpa [specialized_constant q dq x, IsRoot.def, ev] using roots.2)
+  rw [pairProgram, ite_eq_right eq, ite_eq_right dp, ite_eq_right dq,
+    PrimitiveProjection.fiber, Decision.run_bind]
+  let h := (PrimitiveProjection.gcd p q).run ev
+  have common := PrimitiveProjection.gcdProgram_spec ev sound (q.natDegree+2) 0 (map_zero ev) p q
+  change Quartic.CommonDivisors (specialized model p x) (specialized model q x)
+    (specialized model h x) at common
+  change PairSpec p q x z ((singleProgram h).run ev)
+  exact single h common.isRoot
 
 noncomputable def family (b : Cell model n) (q : Poly K n) (d : ℕ)
     (hd : ∀ x : b.carrier, (specialized model q x.val).natDegree = d)
@@ -174,10 +341,7 @@ theorem single_spec (b : Cell model n) {ps : List (Poly K n)} (inv : b.Invariant
       (((singleProgram p).run (Multi.evalHom b.sample.coefficients b.sample.point)).interpret) := by
   letI := Multi.nontrivial (K := K) n
   rw [← b.branch inv _ (fun _ h => single_tests hp h) x]
-  unfold singleProgram
-  rw [ProjectionData.run_pruneSquarefree _ knownZero
-    (fun c _ eq => knownZero_correct model.hom x.val c eq)]
-  exact ProjectionData.squarefree_spec _ _
+  exact PrimitiveProjection.squarefree_spec _ (fun c _ eq => knownZero_correct model.hom x.val c eq) _
 
 def stackSource (b : Cell model n) (ps : List (Poly K n)) : Poly K n :=
   ProjectionData.productAt (Multi.evalHom b.sample.coefficients b.sample.point) knownZero ps.dedup
@@ -194,7 +358,7 @@ theorem stackSource_spec (b : Cell model n) (ps : List (Poly K n)) (inv : b.Inva
     apply b.branch inv
     intro c hc
     apply single_tests hp
-    unfold singleProgram ProjectionData.pruneSquarefree
+    unfold singleProgram PrimitiveProjection.squarefree
     exact ProjectionData.QuarticDecision.tests_mem_bind hc
   have eqFor (qs : List (Poly K n))
       (h : ∀ p ∈ qs,
@@ -214,24 +378,25 @@ theorem stackSource_spec (b : Cell model n) (ps : List (Poly K n)) (inv : b.Inva
   have h := ProjectionData.productAt_spec _ _ (fun c _ e => knownZero_correct model.hom x.val c e) ps.dedup
   exact ⟨h.1,fun t => (h.2 t).trans (by simp only [List.mem_dedup])⟩
 
-theorem exists_singleFamily (b : Cell model n) {ps : List (Poly K n)} (inv : b.Invariant (project ps))
-    {p : Poly K n} (hp : p ∈ ps) :
+private theorem singleFamily (b : Cell model n) (p : Poly K n)
+    (answer : FiberData (Multi K n))
+    (spec : ∀ x : b.carrier, Fiber.Spec (Multi.evalHom model.hom x.val)
+      (specialized model p x.val) answer.interpret) :
     ∃ P : Plane.RootFamily b.carrier, ∀ x t, (P.poly x).IsRoot t ↔
       specialized model p x.val ≠ 0 ∧ (specialized model p x.val).IsRoot t := by
-  have spec := single_spec b inv hp
-  cases h : (singleProgram p).run (Multi.evalHom b.sample.coefficients b.sample.point) with
+  cases answer with
   | line =>
-    simp only [h, FiberData.interpret, Fiber.Spec] at spec
+    simp only [FiberData.interpret, Fiber.Spec] at spec
     exact ⟨Plane.RootFamily.ofCoefficients (fun _ => 1) 0 (fun _ => continuous_const)
       (by simp) (by simp) (by simp [IsRoot.def]), by simp [spec, IsRoot.def, Plane.RootFamily.ofCoefficients]⟩
   | empty =>
-    simp only [h, FiberData.interpret, Fiber.Spec] at spec
+    simp only [FiberData.interpret, Fiber.Spec] at spec
     refine ⟨Plane.RootFamily.ofCoefficients (fun _ => 1) 0 (fun _ => continuous_const)
       (by simp) (by simp) (by simp), fun x t => ?_⟩
     change (1 : Polynomial ℝ).IsRoot t ↔ _
     exact iff_of_false (by simp [IsRoot.def]) (fun h => spec x t h.2)
   | roots q d =>
-    simp only [h, FiberData.interpret, Fiber.Spec] at spec
+    simp only [FiberData.interpret, Fiber.Spec] at spec
     have nz (x : b.carrier) : specialized model p x.val ≠ 0 := by
       intro hzero
       apply (spec x).2.1
@@ -241,6 +406,23 @@ theorem exists_singleFamily (b : Cell model n) {ps : List (Poly K n)} (inv : b.I
       exact IsRoot.def.mp (((spec x).2.2.1 a).mpr (by simp [hzero, IsRoot.def]))
     let P := family b q d (fun x => (spec x).1) (fun x => (spec x).2.1) (fun x => (spec x).2.2.2)
     exact ⟨P, fun x t => ((spec x).2.2.1 t).trans (and_iff_right (nz x)).symm⟩
+
+theorem exists_singleFamily_of_tests (b : Cell model n) (p : Poly K n)
+    (inv : b.Invariant (reduceTests (singleProgram p).tests)) :
+    ∃ P : Plane.RootFamily b.carrier, ∀ x t, (P.poly x).IsRoot t ↔
+      specialized model p x.val ≠ 0 ∧ (specialized model p x.val).IsRoot t := by
+  let _ := Multi.nontrivial (K := K) n
+  apply singleFamily b p ((singleProgram p).run (Multi.evalHom b.sample.coefficients b.sample.point))
+  intro x
+  rw [← b.branch_of_tests inv _ (fun _ h => h) x]
+  exact PrimitiveProjection.squarefree_spec _ (fun c _ eq => knownZero_correct model.hom x.val c eq) _
+
+
+theorem exists_singleFamily (b : Cell model n) {ps : List (Poly K n)} (inv : b.Invariant (project ps))
+    {p : Poly K n} (hp : p ∈ ps) :
+    ∃ P : Plane.RootFamily b.carrier, ∀ x t, (P.poly x).IsRoot t ↔
+      specialized model p x.val ≠ 0 ∧ (specialized model p x.val).IsRoot t :=
+  singleFamily b p _ (single_spec b inv hp)
 
 theorem single_zero_stable (b : Cell model n) {ps : List (Poly K n)} (inv : b.Invariant (project ps))
     {p : Poly K n} (hp : p ∈ ps) (x y : b.carrier) :
@@ -264,8 +446,9 @@ theorem single_zero_stable (b : Cell model n) {ps : List (Poly K n)} (inv : b.In
       exact IsRoot.def.mp (((s v).2.2.1 a).mpr (by simp [hz, IsRoot.def]))
     simp [nz]
 
-theorem exists_commonFamily (b : Cell model n) {ps : List (Poly K n)} (inv : b.Invariant (project ps))
+private theorem exists_commonFamily_ordered (b : Cell model n) {ps : List (Poly K n)} (inv : b.Invariant (project ps))
     {p q : Poly K n} (hp : p ∈ ps) (hq : q ∈ ps)
+    (order : ps.idxOf p ≤ ps.idxOf q)
     (P Q : Plane.RootFamily b.carrier)
     (pp : ∀ x t, (P.poly x).IsRoot t ↔ specialized model p x.val ≠ 0 ∧ (specialized model p x.val).IsRoot t)
     (qq : ∀ x t, (Q.poly x).IsRoot t ↔ specialized model q x.val ≠ 0 ∧ (specialized model q x.val).IsRoot t) :
@@ -285,23 +468,10 @@ theorem exists_commonFamily (b : Cell model n) {ps : List (Poly K n)} (inv : b.I
   · refine ⟨empty, fun x t => ?_⟩
     exact iff_of_false (er x t) (fun h => ((qq x t).mp h.2).1 ((single_zero_stable b inv hq s x).mp zq))
   let e := (pairProgram p q).run (Multi.evalHom b.sample.coefficients b.sample.point)
-  have spec (x : b.carrier) (t : ℝ) :
-      match e with
-      | .line => ∀ r, (specialized model p x.val).IsRoot r ∧ (specialized model q x.val).IsRoot r
-      | .empty => ¬((specialized model p x.val).IsRoot t ∧ (specialized model q x.val).IsRoot t)
-      | .roots f d =>
-        (specialized model f x.val).natDegree = d ∧ specialized model f x.val ≠ 0 ∧
-        ((specialized model f x.val).IsRoot t ↔
-          (specialized model p x.val).IsRoot t ∧ (specialized model q x.val).IsRoot t) ∧
-        ((specialized model f x.val).IsRoot t → ¬(specialized model f x.val).derivative.IsRoot t) := by
+  have spec (x : b.carrier) (t : ℝ) : PairSpec (model := model) p q x.val t e := by
     dsimp only [e]
-    rw [← b.branch inv _ (fun _ h => pair_tests hp hq h) x]
-    unfold pairProgram
-    rw [ProjectionData.run_pruneFiber _ _ (fun c _ h => knownZero_correct model.hom x.val c h)]
-    have h := ProjectionData.fiber_spec (Multi.evalHom model.hom x.val) p q t
-    dsimp only at h
-    cases hroute : (ProjectionData.fiberDecision p q).run (Multi.evalHom model.hom x.val) <;>
-      simpa only [hroute] using h
+    rw [← b.branch inv _ (fun _ h => pair_tests hp hq order h) x]
+    exact pair_spec p q x.val t
   cases he : e with
   | line =>
     have hz : specialized model p s.val = 0 := by
@@ -309,23 +479,35 @@ theorem exists_commonFamily (b : Cell model n) {ps : List (Poly K n)} (inv : b.I
       intro a
       rw [eval_zero]
       have sp : ∀ r, (specialized model p s.val).IsRoot r ∧ (specialized model q s.val).IsRoot r := by
-        simpa only [he] using spec s 0
+        simpa only [PairSpec, he] using spec s 0
       exact (sp a).1
     exact (zp hz).elim
   | empty =>
     refine ⟨empty, fun x t => ⟨fun h => (er x t h).elim, fun ⟨h₁,h₂⟩ => ?_⟩⟩
     have h := spec x t
-    simp only [he] at h
+    simp only [PairSpec, he] at h
     exact (h ⟨((pp x t).mp h₁).2, ((qq x t).mp h₂).2⟩).elim
   | roots f d =>
     have run (x : b.carrier) (t : ℝ) := spec x t
-    simp only [he] at run
+    simp only [PairSpec, he] at run
     let C := family b f d (fun x => (run x 0).1) (fun x => (run x 0).2.1) (fun x t => (run x t).2.2.2)
     refine ⟨C, fun x t => ?_⟩
     rw [pp, qq]
     have np : specialized model p x.val ≠ 0 := mt (single_zero_stable b inv hp x s).mp zp
     have nq : specialized model q x.val ≠ 0 := mt (single_zero_stable b inv hq x s).mp zq
     exact ((run x t).2.2.1).trans (by simp [np,nq])
+
+theorem exists_commonFamily (b : Cell model n) {ps : List (Poly K n)} (inv : b.Invariant (project ps))
+    {p q : Poly K n} (hp : p ∈ ps) (hq : q ∈ ps)
+    (P Q : Plane.RootFamily b.carrier)
+    (pp : ∀ x t, (P.poly x).IsRoot t ↔ specialized model p x.val ≠ 0 ∧ (specialized model p x.val).IsRoot t)
+    (qq : ∀ x t, (Q.poly x).IsRoot t ↔ specialized model q x.val ≠ 0 ∧ (specialized model q x.val).IsRoot t) :
+    ∃ C : Plane.RootFamily b.carrier, ∀ x t, (C.poly x).IsRoot t ↔
+      (P.poly x).IsRoot t ∧ (Q.poly x).IsRoot t := by
+  rcases le_total (ps.idxOf p) (ps.idxOf q) with h | h
+  · exact exists_commonFamily_ordered b inv hp hq h P Q pp qq
+  · obtain ⟨C, spec⟩ := exists_commonFamily_ordered b inv hq hp h Q P qq pp
+    exact ⟨C, fun x t => (spec x t).trans and_comm⟩
 
 theorem exists_unionFamily (b : Cell model n) (ps : List (Poly K n)) (inv : b.Invariant (project ps)) :
     ∃ P : Plane.RootFamily b.carrier, ∀ x t, (P.poly x).IsRoot t ↔
@@ -414,10 +596,7 @@ theorem invariant_row_zeros (b : Cell model n) (ps : List (Poly K n)) (inv : b.I
       (specialized model f u.val) answer.interpret := by
     dsimp only [answer]
     rw [← b.branch inv expr (fun _ h => single_tests hf h) u]
-    unfold expr singleProgram
-    rw [ProjectionData.run_pruneSquarefree _ knownZero
-      (fun c _ eq => knownZero_correct model.hom u.val c eq)]
-    exact ProjectionData.squarefree_spec _ _
+    exact PrimitiveProjection.squarefree_spec _ (fun c _ eq => knownZero_correct model.hom u.val c eq) _
   cases route : answer with
   | line =>
     have zero (u : b.carrier) : specialized model f u.val = 0 := by
@@ -487,6 +666,14 @@ def sampleStack (b : Cell model n) (ps : List (Poly K n)) (q : Poly K n) :
     rw [rs.property]
     exact List.pairwise_map.mpr (AlgebraicRoot.roots_ordered _ _)) (by simp)).val
 
+/-- Build the ordered sample stack from the separate input fibers. The cell code
+    still uses their product, whose ordered distinct real roots are identical. -/
+def liftSamples (b : Cell model n) (ps : List (Poly K n)) :=
+  let polys := ps.dedup.map fun f => (b.sample.fiber f).coefficients
+  let rs := AlgebraicRoot.unionRoots b.sample.model polys
+  (AlgebraicRoot.stackSamples b.sample.model none rs
+    (List.pairwise_map.mp (AlgebraicRoot.unionRoots_spec _ _).1) (by simp)).val
+
 structure ValidRow (b : Cell model n) (q : Poly K n) (ss : List (AlgebraicRoot.Sample b.sample.model))
     (i : Fin ss.length) : Prop where
   sample_mem : (b.sample.extend (ss.get i)).value ∈ (Code.lift b.code q i.val).carrier model
@@ -505,7 +692,7 @@ def rowCells (b : Cell model n) (q : Poly K n) (ss : List (AlgebraicRoot.Sample 
 
 theorem lift_valid (b : Cell model n) (ps : List (Poly K n)) (inv : b.Invariant (project ps)) :
     let q := stackSource b ps
-    let ss := sampleStack b ps q
+    let ss := liftSamples b ps
     ∃ h : ∀ i, ValidRow b q ss i, Stack.Valid b ps (rowCells b q ss h) := by
   let q := stackSource b ps
   obtain ⟨P,hP⟩ := exists_unionFamily b ps inv
@@ -518,25 +705,21 @@ theorem lift_valid (b : Cell model n) (ps : List (Poly K n)) (inv : b.Invariant 
     exact (mem_sortedRoots (shared x).1 t).trans (hP x t).symm
   let s₀ : b.carrier := ⟨b.sample.value, b.sample_mem⟩
   letI : PreconnectedSpace b.carrier := isPreconnected_iff_preconnectedSpace.mp b.connected
-  let u := b.sample.fiber q
   let p := b.sample.model
-  let res := isolate p u.coefficients
-  let rs := AlgebraicRoot.shrinkRoots p (ps.dedup.map fun f => (b.sample.fiber f).coefficients)
-    (AlgebraicRoot.roots p res)
-  let ss := AlgebraicRoot.stackSamples p none rs.val (by
-    apply List.pairwise_map.mp
-    rw [rs.property]
-    exact List.pairwise_map.mpr (AlgebraicRoot.roots_ordered _ _)) (by simp)
-  have polyEq : realPoly p.hom u.coefficients = specialized model q s₀.val := b.sample.fiber_correct q
-  have sorted : rs.val.map AlgebraicRoot.Root.value = sortedRoots (P.poly s₀) := by
-    rw [rs.property]
-    apply roots_eq_sorted (P.nonzero s₀) (List.pairwise_map.mpr (AlgebraicRoot.roots_ordered p res))
+  let polys := ps.dedup.map fun f => (b.sample.fiber f).coefficients
+  let rs := AlgebraicRoot.unionRoots p polys
+  have hr := AlgebraicRoot.unionRoots_spec p polys
+  let ss := AlgebraicRoot.stackSamples p none rs (List.pairwise_map.mp hr.1) (by simp)
+  have sorted : rs.map AlgebraicRoot.Root.value = sortedRoots (P.poly s₀) := by
+    apply roots_eq_sorted (P.nonzero s₀) hr.1
     intro z
-    rw [List.mem_map, hP, ← polyEq]
-    exact ⟨fun ⟨r,hr,e⟩ => e ▸ AlgebraicRoot.roots_sound p res hr,
-      fun h => AlgebraicRoot.roots_complete p res (polyEq ▸ (shared s₀).1) h⟩
+    rw [hr.2, hP, (shared s₀).2]
+    simp only [polys,List.mem_map,List.mem_dedup,exists_exists_and_eq_and]
+    exact exists_congr fun f => and_congr_right fun _ => by
+      rw [show realPoly p.hom (b.sample.fiber f).coefficients = specialized model f s₀.val from
+        b.sample.fiber_correct f]
   have samples : List.Forall₂ (fun a s => Univariate.contains s (a.value p)) ss.val (realStack (P.poly s₀)) := by
-    have h : slices (n := 0) none (rs.val.map AlgebraicRoot.Root.value) = realStack (P.poly s₀) :=
+    have h : slices (n := 0) none (rs.map AlgebraicRoot.Root.value) = realStack (P.poly s₀) :=
       congrArg (slices (n := 0) none) sorted
     exact Eq.mp (congrArg (List.Forall₂ (fun a s => Univariate.contains s (a.value p)) ss.val) h)
       ss.property
@@ -686,7 +869,7 @@ theorem lift_valid (b : Cell model n) (ps : List (Poly K n)) (inv : b.Invariant 
 /-- Compute exact sample rows and attach proofs of their real interpretation. -/
 def lift (b : Cell model n) (ps : List (Poly K n)) (inv : b.Invariant (project ps)) : Stack b ps :=
   let q := stackSource b ps
-  let ss := sampleStack b ps q
+  let ss := liftSamples b ps
   let h := lift_valid b ps inv
   let v := h.choose_spec
   ⟨rowCells b q ss h.choose,
@@ -694,7 +877,7 @@ def lift (b : Cell model n) (ps : List (Poly K n)) (inv : b.Invariant (project p
 
 theorem lift_nodup (b : Cell model n) (ps : List (Poly K n)) (inv : b.Invariant (project ps)) :
     (lift b ps inv).cells.Nodup := by
-  change (rowCells b (stackSource b ps) (sampleStack b ps (stackSource b ps)) (lift_valid b ps inv).choose).Nodup
+  change (rowCells b (stackSource b ps) (liftSamples b ps) (lift_valid b ps inv).choose).Nodup
   apply List.nodup_ofFn_ofInjective
   intro i j he
   let row (c : Cell model (n+1)) : ℕ := match c.code with | .lift _ _ i => i
@@ -759,32 +942,33 @@ theorem cad_nodup (model : RealModel K) : (n : ℕ) → (ps : List (Multi K n)) 
       have h₂ := unique b.val ⟨b.property,(stack b).base c hb _ c.sample_mem⟩
       exact different (Subtype.ext (h₁.trans h₂.symm)))
 
-def pairCanMeet (b : Cell model n) (p q : Poly K n) : Bool :=
-  match (pairProgram p q).run (Multi.evalHom b.sample.coefficients b.sample.point) with
+def pairProgramCanMeet (b : Cell model n) (program : Decision (Multi K n) (FiberData (Multi K n))) : Bool :=
+  match program.run (Multi.evalHom b.sample.coefficients b.sample.point) with
   | .empty => false
   | _ => true
+
+def pairCanMeet (b : Cell model n) (p q : Poly K n) : Bool :=
+  pairProgramCanMeet b (pairProgram p q)
 
 theorem pairEmpty (b : Cell model n) (p q : Poly K n) (inv : b.Invariant (project [p,q]))
     (h : pairCanMeet b p q = false) (x : b.carrier) (z : ℝ) :
     ¬((specialized model p x.val).IsRoot z ∧ (specialized model q x.val).IsRoot z) := by
   letI := Multi.nontrivial (K := K) n
   have e : (pairProgram p q).run (Multi.evalHom b.sample.coefficients b.sample.point) = .empty := by
-    unfold pairCanMeet at h
+    unfold pairCanMeet pairProgramCanMeet at h
     split at h <;> simp_all
-  rw [← b.branch inv _ (fun _ a => pair_tests (by simp) (by simp) a) x] at e
-  unfold pairProgram at e
-  rw [ProjectionData.run_pruneFiber _ _ (fun c _ he => knownZero_correct model.hom x.val c he)] at e
-  have hspec := ProjectionData.fiber_spec (Multi.evalHom model.hom x.val) p q z
-  dsimp only at hspec
-  simpa only [e] using hspec
+  rw [← b.branch inv _ (fun _ a => pair_tests (by simp) (by simp) (by simp) a) x] at e
+  have hspec := pair_spec (model := model) p q x.val z
+  simpa only [PairSpec, e] using hspec
 
 /-- The final lift skips base cells on which the common zero set is empty. -/
 def intersection (model : RealModel K) : {n : ℕ} → Multi K n → Multi K n → List (Cell model n)
   | 0, p, q => filteredIntersection model p q
   | n+1, p, q =>
     let base := cad model n (project [p,q])
+    let program := pairProgram p q
     base.cells.attach.flatMap fun b =>
-      if pairCanMeet b.val p q then
+      if pairProgramCanMeet b.val program then
         (lift b.val [p,q] (base.invariant b.val b.property)).cells.filter fun c =>
           c.sign p == .on && c.sign q == .on
       else []

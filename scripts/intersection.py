@@ -12,7 +12,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from univariate import ROOT, check, derivative, evaluate, exact
-from univariate import gcd, generate, mul, poly, polynomial, rat, split_intervals
+from univariate import expression, gcd, generate, mul, poly, polynomial, rat, split_intervals
 
 
 ORIGIN = (0, 0, 0)
@@ -145,7 +145,7 @@ def sparse_expression(f, coordinates):
 
 
 def system_def(equations, coordinates, space):
-    return '\n'.join(f'def input{i} (p : {space}) : ℝ := {sparse_expression(f, coordinates)}'
+    return '\n'.join(f'noncomputable def input{i} (p : {space}) : ℝ := {sparse_expression(f, coordinates)}'
                      for i, f in enumerate(equations))
 
 
@@ -296,16 +296,7 @@ def bipoly(coefficients):
     return '(' + (' + '.join(terms) or '0') + ' : Plane.BiPoly ℝ)'
 
 
-def graph_source(equations, reduction):
-    i = reduction.index
-    x, y, z = reduction.axes
-    graph, center, radicand = reduction.graph, reduction.center, reduction.radicand
-    a, scale = reduction.graph_scale, reduction.height_scale
-    source, rows = generate([radicand])
-    source = source.replace('import CertifiedTopology.Isolation',
-                            'import CertifiedTopology.PowerGraph\nimport CertifiedTopology.IntersectionIO\n\n'
-                            + GENERATED_OPTIONS + 'set_option maxHeartbeats 0\n')
-    sign_literal = ', '.join({-1: '.below', 0: '.on', 1: '.above'}[r['signs'][0]] for r in rows)
+def base_row_source(rows):
     row_names = [f'row{k}' for k in range(len(rows))]
     shapes = ', '.join(f'{r}.region' for r in row_names)
     section_count = (len(rows)-1)//2
@@ -320,32 +311,7 @@ def graph_source(equations, reduction):
             inequalities.extend([f'ord{k}_{j}', f'ne{k}_{j}', f'ord{k}_{j}.ne\''])
     row_defs = ', '.join(row_names)
     distinct = ', '.join(inequalities) + (', ' if inequalities else '')
-    coords = ['']*3
-    for k, coordinate in [(x, 'p.1.1'), (y, 'p.1.2'), (z, 'p.2')]:
-        coords[k] = coordinate
-    gpoly = bipoly(graph)
-    cpoly = f'({polynomial(center)} : Polynomial ℝ)'
-    substituted = '((t, Plane.value q.graph (t,h)),h)'
-    if reduction.power == 1:
-        normalized = f'{rat(scale)} * (h - q.center.eval t)'
-        height_equiv = ('rw [mul_eq_zero, show q.radicand.eval t = 0 by simp [q, p0]]\n'
-                        '    norm_num [q, Equation.power, pow_eq_zero_iff]')
-    else:
-        normalized = f'{rat(scale)} * (q.power (h - q.center.eval t) - q.radicand.eval t)'
-        height_equiv = 'rw [mul_eq_zero]; norm_num; exact sub_eq_zero'
-    return source + f"""
-open CertifiedTopology.PowerGraph TopologyArtifact
-
-namespace CertifiedIntersection
-
-open CertifiedDiagram
-
-{system_def(equations, coords, 'PowerGraph.Space')}
-
-noncomputable def q : PowerGraph.Equation := ⟨{gpoly}, {cpoly}, p0, {str(reduction.power == 4).lower()}⟩
-
-def signs : List Side := [{sign_literal}]
-def incident (i j : Fin signs.length) : Bool :=
+    return f"""def incident (i j : Fin signs.length) : Bool :=
   decide (i = j ∨ i.val % 2 = 0 ∧ j.val % 2 = 1 ∧
     (i.val + 1 = j.val ∨ j.val + 1 = i.val))
 noncomputable def shape (i : Fin signs.length) : Slice ℝ :=
@@ -371,6 +337,45 @@ private theorem incident_correct (i j : Fin signs.length) (t : ℝ)
       PowerGraph.strip_bounded, closure_Ioo] at ht ⊢ <;>
     (try subst t) <;> (try simp_all) <;> (try constructor!) <;> (try intro h) <;> linarith
 
+"""
+
+
+def graph_source(equations, reduction):
+    i = reduction.index
+    x, y, z = reduction.axes
+    graph, center, radicand = reduction.graph, reduction.center, reduction.radicand
+    a, scale = reduction.graph_scale, reduction.height_scale
+    source, rows = generate([radicand])
+    source = source.replace('import CertifiedTopology.Isolation',
+                            'import CertifiedTopology.PowerGraph\nimport CertifiedTopology.IntersectionIO\n\n'
+                            + GENERATED_OPTIONS + 'set_option maxHeartbeats 0\n')
+    sign_literal = ', '.join({-1: '.below', 0: '.on', 1: '.above'}[r['signs'][0]] for r in rows)
+    coords = ['']*3
+    for k, coordinate in [(x, 'p.1.1'), (y, 'p.1.2'), (z, 'p.2')]:
+        coords[k] = coordinate
+    gpoly = bipoly(graph)
+    cpoly = f'({polynomial(center)} : Polynomial ℝ)'
+    substituted = '((t, Plane.value q.graph (t,h)),h)'
+    if reduction.power == 1:
+        normalized = f'{rat(scale)} * (h - q.center.eval t)'
+        height_equiv = ('rw [mul_eq_zero, show q.radicand.eval t = 0 by simp [q, p0]]\n'
+                        '    norm_num [q, Equation.power, pow_eq_zero_iff]')
+    else:
+        normalized = f'{rat(scale)} * (q.power (h - q.center.eval t) - q.radicand.eval t)'
+        height_equiv = 'rw [mul_eq_zero]; norm_num; exact sub_eq_zero'
+    return source + f"""
+open CertifiedTopology.PowerGraph TopologyArtifact
+
+namespace CertifiedIntersection
+
+open CertifiedDiagram
+
+{system_def(equations, coords, 'PowerGraph.Space')}
+
+noncomputable def q : PowerGraph.Equation := ⟨{gpoly}, {cpoly}, p0, {str(reduction.power == 4).lower()}⟩
+
+def signs : List Side := [{sign_literal}]
+{base_row_source(rows)}
 noncomputable def base : Base q :=
   Base.ofDiagram diagram signs shape shape_injective rfl shape_nonempty incident incident_correct
 
@@ -378,7 +383,7 @@ def artifact := Base.compute signs incident
 
 def locus : Set PowerGraph.Space := {{p | input0 p = 0 ∧ input1 p = 0}}
 
-def eliminated (p : PowerGraph.Space) : ℝ := input{i} p - {rat(reduction.multiple)} * input{1-i} p
+noncomputable def eliminated (p : PowerGraph.Space) : ℝ := input{i} p - {rat(reduction.multiple)} * input{1-i} p
 
 private theorem normalized_graph (t w h : ℝ) :
     eliminated ((t,w),h) = {rat(a)} * (w - Plane.value q.graph (t,h)) := by
@@ -418,6 +423,121 @@ end CertifiedIntersection
 def main : IO Unit := do
   let result := CertifiedIntersection.artifact.toJson fun (i, upper) =>
     Lean.Json.mkObj [("base_row", Lean.toJson i.val), ("upper", Lean.toJson upper),
+      ("dimension", Lean.toJson (if i.val % 2 = 0 then (1 : Nat) else 0))]
+  IO.println result.compress
+""", rows
+
+
+@dataclass
+class SquareReduction:
+    axes: tuple
+    matrix: tuple
+    determinant: tuple
+    numerators: tuple
+    orientation: int
+
+
+def minor(a, b, c, d):
+    return poly(x-y for x, y in itertools.zip_longest(mul(a, d), mul(b, c), fillvalue=0))
+
+
+def square_reduction(equations):
+    """Solve two linear equations in the squared fiber coordinates by Cramer's rule."""
+    for x in range(3):
+        y, z = (k for k in range(3) if k != x)
+        if any((p[y], p[z]) not in {(0, 0), (2, 0), (0, 2)} for f in equations for p in f):
+            continue
+
+        def column(f, powers):
+            terms = {p[x]: c for p, c in f.items() if (p[y], p[z]) == powers}
+            return poly(terms.get(i, 0) for i in range(max(terms, default=-1)+1))
+
+        (a, b, c), (d, e, f) = [
+            [column(eq, k) for k in [(2, 0), (0, 2), (0, 0)]] for eq in equations]
+        det = minor(a, b, d, e)
+        if not det or not det[0]:
+            continue
+        orientation = 1 if det[0] > 0 else -1
+
+        def orient(p):
+            return poly(orientation*v for v in p)
+
+        det = orient(det)
+        # A positive constant plus nonnegative even powers is everywhere invertible.
+        if any(v < 0 or (i % 2 and v) for i, v in enumerate(det)):
+            continue
+        return SquareReduction((x, y, z), (a, b, d, e), det,
+                               (orient(minor(b, c, e, f)), orient(minor(c, a, f, d))),
+                               orientation)
+    return None
+
+
+def square_source(equations, r):
+    source, rows = generate(r.numerators)
+    source = source.replace('import CertifiedTopology.Isolation',
+                            'import CertifiedTopology.SquareFibers\nimport CertifiedTopology.IntersectionIO\n'
+                            + GENERATED_OPTIONS)
+    sides = {-1: '.below', 0: '.on', 1: '.above'}
+    labels = ', '.join(f'({sides[u]}, {sides[v]})' for u, v in (row['signs'] for row in rows))
+    coords = ['']*3
+    for k, field in zip(r.axes, ['p.1', 'p.2.1', 'p.2.2']):
+        coords[k] = field
+    a, b, d, e = [f'({expression(poly(r.orientation*v for v in p), "x")})' for p in r.matrix]
+    return source + f"""
+namespace CertifiedIntersection
+
+open CertifiedDiagram TopologyArtifact SquareFibers
+
+{system_def(equations, coords, 'SquareFibers.Space')}
+
+def signs : List (Side × Side) := [{labels}]
+{base_row_source(rows)}
+noncomputable def denom : Polynomial ℝ := {polynomial(r.determinant)}
+
+private theorem positive (x : ℝ) : 0 < denom.eval x := by
+  norm_num [denom] <;> positivity
+
+noncomputable def base := SquareFibers.ofDiagram (P := p0) (Q := p1) positive diagram
+  shape signs.get incident shape_injective rfl shape_nonempty incident_correct
+
+def artifact := SquareFibers.layout signs.get incident
+
+def locus : Set SquareFibers.Space := {{p | input0 p = 0 ∧ input1 p = 0}}
+
+theorem certified : Valid artifact (SquareFibers.carrier base) locus := by
+  have eq : locus = SquareFibers.locus base := by
+    ext ⟨x,y,z⟩
+    change (input0 (x,y,z) = 0 ∧ input1 (x,y,z) = 0) ↔
+      y^2 = p0.eval x / denom.eval x ∧ z^2 = p1.eval x / denom.eval x
+    have hd := (positive x).ne'
+    rw [eq_div_iff hd, eq_div_iff hd]
+    constructor
+    · rintro ⟨h,k⟩
+      simp only [input0,input1,p0,p1,denom,eval_add,eval_mul,eval_pow,eval_C,eval_X,eval_zero] at h k ⊢
+      constructor
+      · linear_combination {e} * h - {b} * k
+      · linear_combination {a} * k - {d} * h
+    · rintro ⟨h,k⟩
+      constructor
+      · apply (mul_eq_zero.mp ?_).resolve_left hd
+        simp only [input0,p0,p1,denom,eval_add,eval_mul,eval_pow,eval_C,eval_X,eval_zero] at h k ⊢
+        linear_combination {r.orientation} * ({a} * h + {b} * k)
+      · apply (mul_eq_zero.mp ?_).resolve_left hd
+        simp only [input1,p0,p1,denom,eval_add,eval_mul,eval_pow,eval_C,eval_X,eval_zero] at h k ⊢
+        linear_combination {r.orientation} * ({d} * h + {e} * k)
+  rw [eq]
+  exact SquareFibers.certified base
+
+theorem certifiedStratumClosure (i : Fin artifact.cells.length) :
+    closure (SquareFibers.carrier base (artifact.cells.get i)) =
+      ⋃ j : {{j // artifact.incident i j = true}}, SquareFibers.carrier base (artifact.cells.get j.val) :=
+  certified.closure_eq i
+
+end CertifiedIntersection
+
+def main : IO Unit := do
+  let result := CertifiedIntersection.artifact.toJson fun (i,u,v) =>
+    Lean.Json.mkObj [("base_row", Lean.toJson i.val), ("upper", Lean.toJson [u,v]),
       ("dimension", Lean.toJson (if i.val % 2 = 0 then (1 : Nat) else 0))]
   IO.println result.compress
 """, rows
@@ -589,6 +709,12 @@ def main():
                   'center': list(map(str, reduction.center)),
                   'radicand': list(map(str, reduction.radicand))}
         targets = ['CertifiedTopology.IntersectionIO', 'CertifiedTopology.PowerGraph']
+    elif equations is not None and (squares := square_reduction(equations)):
+        source, rows = square_source(equations, squares)
+        report = {'route': 'square_fibers', 'axes': squares.axes, 'base': rows,
+                  'numerators': [list(map(str, p)) for p in squares.numerators],
+                  'denominator': list(map(str, squares.determinant))}
+        targets = ['CertifiedTopology.SquareFibers', 'CertifiedTopology.IntersectionIO']
     else:
         source = computed_source(terms, roots, args.stratify)
         report = {'route': 'cad'}
@@ -610,6 +736,9 @@ def main():
             report.update(output)
         else:
             report['cells'] = output
+            if args.stratify and report['route'] == 'square_fibers':
+                report['strata'] = [{'dimension': row['cell']['dimension'], 'closure': row['closure']}
+                                    for row in output]
     print(json.dumps(report, indent=2))
 
 

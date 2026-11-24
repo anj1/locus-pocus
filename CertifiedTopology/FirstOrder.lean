@@ -6,13 +6,27 @@ public import CertifiedTopology.CADDecision
 
 namespace CertifiedTopology.CADDecision
 
-open ExecutableIsolation
+open ExecutableIsolation ComputableCAD
 
-variable {K : Type} [Field K] [LinearOrder K] [IsStrictOrderedRing K]
+variable {K : Type} [Field K] [LinearOrder K] [IsStrictOrderedRing K] {n : ℕ}
 
 namespace SignFormula
 
-variable {n m : ℕ}
+variable {m : ℕ}
+
+def renamePoly (p : Poly K n) (i : Fin n → Fin m) : Poly K m :=
+  PolynomialData.mapData (Multi.evalHom (Multi.constantHom m) (Multi.coordinate ∘ i)) p
+
+omit [IsStrictOrderedRing K] in
+theorem specialized_renamePoly (model : RealModel K) (x : Fin m → ℝ)
+    (p : Poly K n) (i : Fin n → Fin m) :
+    specialized model (renamePoly p i) x = specialized model p (x ∘ i) := by
+  unfold renamePoly specialized
+  rw [PolynomialData.polynomial_mapData, Polynomial.map_map]
+  congr 1
+  ext q
+  change Multi.evalHom model.hom x (Multi.substitute q _) = _
+  simp [Multi.substitute_correct, Function.comp_def]
 
 def rename (i : Fin n → Fin m) : SignFormula K n → SignFormula K m
   | .truth b => .truth b
@@ -20,6 +34,7 @@ def rename (i : Fin n → Fin m) : SignFormula K n → SignFormula K m
   | .not f => .not (rename i f)
   | .and f g => .and (rename i f) (rename i g)
   | .or f g => .or (rename i f) (rename i g)
+  | .rootCount p cut k => .rootCount (renamePoly p i) (Multi.substitute cut (Multi.coordinate ∘ i)) k
 
 theorem rename_correct (model : RealModel K) (i : Fin n → Fin m) (x : Fin m → ℝ) (f : SignFormula K n) :
     (f.rename i).holds model x ↔ f.holds model (x ∘ i) := by
@@ -29,6 +44,8 @@ theorem rename_correct (model : RealModel K) (i : Fin n → Fin m) (x : Fin m �
   | not f ih => exact not_congr ih
   | and f g ih jh => exact and_congr ih jh
   | or f g ih jh => exact or_congr ih jh
+  | rootCount p cut k =>
+    simp [rename, holds, specialized_renamePoly, Multi.substitute_correct, Function.comp_def]
 
 end SignFormula
 
@@ -46,6 +63,8 @@ def rename : {n m : ℕ} → (Fin n → Fin m) → Prenex K n → Prenex K m
   | _, _, i, .matrix f => .matrix (f.rename i)
   | _, _, i, .exists_ f => .exists_ (rename (extendIndex i) f)
   | _, _, i, .forall_ f => .forall_ (rename (extendIndex i) f)
+  | _, _, i, .and f g => .and (rename i f) (rename i g)
+  | _, _, i, .or f g => .or (rename i f) (rename i g)
 
 theorem rename_correct (model : RealModel K) :
     ∀ {n m : ℕ} (i : Fin n → Fin m) (x : Fin m → ℝ) (f : Prenex K n),
@@ -59,6 +78,8 @@ theorem rename_correct (model : RealModel K) :
     apply forall_congr'
     intro y
     exact (rename_correct model (extendIndex i) (Fin.snoc x y) f).trans (by rw [snoc_extendIndex])
+  | _, _, i, x, .and f g => and_congr (rename_correct model i x f) (rename_correct model i x g)
+  | _, _, i, x, .or f g => or_congr (rename_correct model i x f) (rename_correct model i x g)
 
 def weaken {n : ℕ} (f : Prenex K n) : Prenex K (n+1) := f.rename Fin.castSucc
 
@@ -74,74 +95,54 @@ def neg : {n : ℕ} → Prenex K n → Prenex K n
   | _, .matrix f => .matrix (.not f)
   | _, .exists_ f => .forall_ (neg f)
   | _, .forall_ f => .exists_ (neg f)
+  | _, .and f g => .or (neg f) (neg g)
+  | _, .or f g => .and (neg f) (neg g)
 
+omit [IsStrictOrderedRing K] in
 theorem neg_correct (model : RealModel K) :
     ∀ {n : ℕ} (f : Prenex K n) (x : Fin n → ℝ),
       f.neg.holds model x ↔ ¬f.holds model x
   | _, .matrix _, _ => Iff.rfl
   | _, .exists_ f, x => (forall_congr' fun y => neg_correct model f (Fin.snoc x y)).trans not_exists.symm
   | _, .forall_ f, x => (exists_congr fun y => neg_correct model f (Fin.snoc x y)).trans not_forall.symm
+  | _, .and f g, x => by
+    change ((f.neg.holds model x) ∨ g.neg.holds model x) ↔ _
+    rw [neg_correct, neg_correct]
+    exact not_and_or.symm
+  | _, .or f g, x => by
+    change ((f.neg.holds model x) ∧ g.neg.holds model x) ↔ _
+    rw [neg_correct, neg_correct]
+    exact not_or.symm
 
-def matrixAnd : {n : ℕ} → SignFormula K n → Prenex K n → Prenex K n
-  | _, a, .matrix b => .matrix (.and a b)
-  | _, a, .exists_ b => .exists_ (matrixAnd (a.rename Fin.castSucc) b)
-  | _, a, .forall_ b => .forall_ (matrixAnd (a.rename Fin.castSucc) b)
+/-- Boolean branches keep their quantified variables local to each operand. -/
+def both (a b : Prenex K n) : Prenex K n :=
+  match a, b with
+  | .matrix f, .matrix g => .matrix (.and f g)
+  | f, g => .and f g
 
-private theorem and_exists_right {P : Prop} {Q : ℝ → Prop} :
-    (∃ y, P ∧ Q y) ↔ P ∧ ∃ y, Q y := by
-  constructor
-  · rintro ⟨y, h, q⟩
-    exact ⟨h,y,q⟩
-  · rintro ⟨h,y,q⟩
-    exact ⟨y,h,q⟩
+omit [IsStrictOrderedRing K] in
+theorem both_correct (model : RealModel K) (a b : Prenex K n) (x : Fin n → ℝ) :
+    (both a b).holds model x ↔ a.holds model x ∧ b.holds model x := by
+  cases a <;> cases b <;> rfl
 
-private theorem and_forall_right {P : Prop} {Q : ℝ → Prop} :
-    (∀ y, P ∧ Q y) ↔ P ∧ ∀ y, Q y := by
-  exact ⟨fun h => ⟨(h 0).1,fun y => (h y).2⟩, fun h y => ⟨h.1,h.2 y⟩⟩
+def matrixAnd (a : SignFormula K n) (b : Prenex K n) : Prenex K n :=
+  both (.matrix a) b
 
-theorem matrixAnd_correct (model : RealModel K) :
-    ∀ {n : ℕ} (a : SignFormula K n) (b : Prenex K n) (x : Fin n → ℝ),
-      (matrixAnd a b).holds model x ↔ a.holds model x ∧ b.holds model x
-  | _, a, .matrix b, x => Iff.rfl
-  | _, a, .exists_ b, x => by
-    change (∃ y : ℝ, (matrixAnd (a.rename Fin.castSucc) b).holds model (Fin.snoc x y)) ↔ _
-    refine (exists_congr fun y => (matrixAnd_correct model _ b _).trans ?_).trans and_exists_right
-    exact and_congr (weaken_correct model (.matrix a) x y) Iff.rfl
-  | _, a, .forall_ b, x => by
-    change (∀ y : ℝ, (matrixAnd (a.rename Fin.castSucc) b).holds model (Fin.snoc x y)) ↔ _
-    refine (forall_congr' fun y => (matrixAnd_correct model _ b _).trans ?_).trans and_forall_right
-    exact and_congr (weaken_correct model (.matrix a) x y) Iff.rfl
+omit [IsStrictOrderedRing K] in
+theorem matrixAnd_correct (model : RealModel K) (a : SignFormula K n)
+    (b : Prenex K n) (x : Fin n → ℝ) :
+    (matrixAnd a b).holds model x ↔ a.holds model x ∧ b.holds model x :=
+  both_correct model (.matrix a) b x
 
-def both : {n : ℕ} → Prenex K n → Prenex K n → Prenex K n
-  | _, .matrix a, b => matrixAnd a b
-  | _, .exists_ a, b => .exists_ (both a b.weaken)
-  | _, .forall_ a, b => .forall_ (both a b.weaken)
+def either (a b : Prenex K n) : Prenex K n :=
+  match a, b with
+  | .matrix f, .matrix g => .matrix (.or f g)
+  | f, g => .or f g
 
-theorem both_correct (model : RealModel K) :
-    ∀ {n : ℕ} (a b : Prenex K n) (x : Fin n → ℝ),
-      (both a b).holds model x ↔ a.holds model x ∧ b.holds model x
-  | _, .matrix a, b, x => matrixAnd_correct model a b x
-  | _, .exists_ a, b, x => by
-    change (∃ y : ℝ, (both a b.weaken).holds model (Fin.snoc x y)) ↔ _
-    have eq (y : ℝ) : (both a b.weaken).holds model (Fin.snoc x y) ↔
-        b.holds model x ∧ a.holds model (Fin.snoc x y) :=
-      (both_correct model a _ _).trans
-        ((and_congr Iff.rfl (weaken_correct model b x y)).trans and_comm)
-    exact (exists_congr eq).trans (and_exists_right.trans and_comm)
-  | _, .forall_ a, b, x => by
-    change (∀ y : ℝ, (both a b.weaken).holds model (Fin.snoc x y)) ↔ _
-    have eq (y : ℝ) : (both a b.weaken).holds model (Fin.snoc x y) ↔
-        b.holds model x ∧ a.holds model (Fin.snoc x y) :=
-      (both_correct model a _ _).trans
-        ((and_congr Iff.rfl (weaken_correct model b x y)).trans and_comm)
-    exact (forall_congr' eq).trans (and_forall_right.trans and_comm)
-
-def either {n : ℕ} (a b : Prenex K n) : Prenex K n := (a.neg.both b.neg).neg
-
-theorem either_correct (model : RealModel K) {n : ℕ} (a b : Prenex K n) (x : Fin n → ℝ) :
+omit [IsStrictOrderedRing K] in
+theorem either_correct (model : RealModel K) (a b : Prenex K n) (x : Fin n → ℝ) :
     (either a b).holds model x ↔ a.holds model x ∨ b.holds model x := by
-  rw [either, neg_correct, both_correct, neg_correct, neg_correct]
-  tauto
+  cases a <;> cases b <;> rfl
 
 end Prenex
 end CertifiedTopology.CADDecision

@@ -66,18 +66,37 @@ one cell. The generated file exports `CertifiedIntersection.artifact`,
 reported union. `TopologyArtifact.Valid.component_correct` identifies each
 reported component with the connected component in the original real locus.
 
-The general `cad` route computes directly from the sparse input. Projection
-uses degree, squarefree, and pairwise common-root decisions. Lifting isolates
-the exact sample fibers, including nullified fibers and degree drops. The
-report numbers rows from zero, with sectors at even indices and root sections
-at odd indices. Rational reports include the nested ascending coefficients of
+The `square_fibers` route recognizes rational equations linear in two
+squared coordinates over the remaining coordinate. It uses Cramer's rule
+when the signed determinant has a positive constant term and all remaining
+terms are nonnegative even powers. A checked univariate sign diagram for
+the two numerators selects the signed square roots on each base row.
+Branches meet at an endpoint exactly when each differing coordinate sign
+has zero radicand there. With `--stratify`, the report includes this
+directed closure table in `strata`. The `axes` field lists the base axis
+followed by the two axes corresponding to the entries of `upper`.
+
+The general `cad` route computes directly from the sparse input. Its squarefree
+and common-root computations remove common coefficient factors from
+pseudo-remainders, checking separately where those factors vanish. When only
+one parameter remains, the solver reduces coefficients modulo the polynomial
+known to vanish on an exceptional branch. It splits projection tests using
+checked product identities, retaining all factors that can vanish.
+Lifting isolates the distinct real roots of each nonzero specialized polynomial
+and merges shared roots in exact order. Arithmetic at an algebraic sample
+uses a polynomial inverse when the numerator is coprime to its defining
+polynomial. A nullified polynomial contributes no boundaries to the stack.
+The report numbers rows from zero, with sectors at even indices and root
+sections at odd indices. Rational reports include the nested ascending coefficients of
 each row's root source. The generated Lean artifact retains the exact cell
 codes for algebraic inputs as well. Its `inputLocus` interprets coefficients
 using the specified root indices. `certifiedCoefficients` checks those indices,
 and `certified` identifies the computed cell partition with `inputLocus`.
 
-On the CAD route, `closure_overlap` lists the other cells whose ambient
-closures intersect the row's closure. `ComputedTopology.Intersection.closure_correct`
+Computing closure overlaps and frontier refinements can take substantially
+longer than projection and lifting. On the CAD route, `closure_overlap` lists
+the other cells whose ambient closures intersect the row's closure.
+`ComputedTopology.Intersection.closure_correct`
 certifies a first-order formula for each entire closure, and
 `ComputedTopology.Intersection.component_correct` identifies each label with
 the actual connected component.
@@ -89,7 +108,7 @@ partition the input locus and that each stratum is locally closed and
 homeomorphic to an open subset of the reported Euclidean dimension.
 The generated Lean artifact exports `certifiedStrata` and
 `certifiedStratumClosure` and retains each stratum's exact formula.
-On the affine and power-graph routes, the reported cells already satisfy
+On the affine, power-graph, and square-fiber routes, the reported cells already satisfy
 the frontier condition.
 
 Refinement computes the boundaries of the CAD cells and recurses on a
