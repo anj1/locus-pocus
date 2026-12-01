@@ -14,6 +14,33 @@ This Lean 4 project computes sign-invariant cylindrical algebraic decompositions
 
 The executable solver is in `CertifiedTopology.ComputedInput`. Earlier mathematical constructions over arbitrary real coefficients and their certificate interfaces remain available.
 
+### Common topological specification
+
+`TopologicalSpecification X` presents every route as a finite indexed family of
+subsets of `X`. `TopologicalSpecification.Valid` gives the shared guarantee:
+the pieces are nonempty and locally closed, cover the input locus, and are
+pairwise disjoint (with uniqueness expressed at the level of indices). Its
+`partition` theorem packages coverage and uniqueness as `∃! i, x ∈ carrier i`.
+The original cell and stratum types remain available; the adapters only change
+the public view.
+
+Additional guarantees are explicit rather than falsely imposed on every route:
+
+| Route | Common adapters | Additional certified capabilities |
+| --- | --- | --- |
+| Specialized `TopologyArtifact.Valid` | `toTopologicalValid` | `toFrontierValid` and `toComponentsValid` |
+| Raw `ComputedTopology.Intersection` | `toTopologicalValid` | `toComponentsValid` |
+| General `CADDecision.Stratification` | `toTopologicalValid` | `toFrontierValid` |
+
+The corresponding data views are `toTopologicalSpecification`,
+`toFrontierSpecification`, and `toComponentSpecification`.
+`Frontier.Valid.relativeClosure_eq` applies even to an open or locally closed
+input; `Frontier.Valid.closure_eq` takes closedness as an explicit hypothesis.
+`Components.Valid.component_correct` identifies the labels with the actual
+connected components. A raw CAD intersection has no frontier adapter because
+its cells need not be frontier-compatible, while a general stratification has
+no component adapter because its strata need not be connected.
+
 ## Compute an intersection from input
 
 `scripts/intersection.py` takes two sparse polynomial equations in three
@@ -165,6 +192,7 @@ python3 scripts/univariate.py --quadratic-family examples/cusp.json --lean /tmp/
 lake env lean /tmp/Cusp.lean
 python3 tests/test_certificates.py
 lake env lean tests/ExecutableIsolation.lean
+lake env lean tests/TopologicalSpecification.lean
 ```
 
 The cusp input is `[[1], [], [0, 0, 0, -1]]`. It represents `y² − x³ = 0`. The command returns three base cells. For negative `x` the fiber is empty, at zero it is a point, and for positive `x` it consists of two points. The generated certificate identifies the exceptional parameter as the unique root of its projection polynomial in the reported rational isolating interval.

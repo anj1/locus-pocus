@@ -13,4 +13,5 @@ public import CertifiedTopology.PowerGraph
 public import CertifiedTopology.RadicalSign
 public import CertifiedTopology.SquareFibers
 public import CertifiedTopology.SquarePullback
+public import CertifiedTopology.TopologicalSpecification
 public import CertifiedTopology.Trivialization

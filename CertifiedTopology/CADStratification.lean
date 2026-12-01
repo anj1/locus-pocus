@@ -1,6 +1,7 @@
 module
 
 public import CertifiedTopology.ClosedDescriptions
+public import CertifiedTopology.TopologicalSpecification
 
 @[expose] public section
 
@@ -499,6 +500,38 @@ theorem closure_eq (closed : IsClosed (f.carrier model)) (i : Fin s.strata.lengt
   rw [← s.relativeClosure_eq i]
   exact (inter_eq_left.mpr (closure_minimal (fun _ hx =>
     (s.cover _).mpr ⟨_, List.get_mem _ i, hx⟩) closed)).symm
+
+def toTopologicalSpecification (s : Stratification model f constraints) :
+    TopologicalSpecification (Fin n → ℝ) where
+  pieceCount := s.strata.length
+  carrier i := (s.strata.get i).carrier
+
+def toFrontierSpecification (s : Stratification model f constraints) :
+    TopologicalSpecification.Frontier s.toTopologicalSpecification where
+  incident := s.incidence
+
+theorem toTopologicalValid (s : Stratification model f constraints) :
+    TopologicalSpecification.Valid s.toTopologicalSpecification (f.carrier model) where
+  cover x := by
+    constructor
+    · intro hx
+      obtain ⟨a, ha, hx⟩ := (s.cover x).mp hx
+      obtain ⟨i, rfl⟩ := List.get_of_mem ha
+      exact ⟨i, hx⟩
+    · rintro ⟨i, hi⟩
+      exact (s.cover x).mpr ⟨_, List.get_mem _ _, hi⟩
+  unique x i j hi hj := by
+    by_contra hne
+    have different : s.strata.get i ≠ s.strata.get j :=
+      fun he => hne (s.nodup.injective_get he)
+    exact disjoint_left.mp
+      (s.disjoint_strata _ (List.get_mem _ _) _ (List.get_mem _ _) different) hi hj
+  nonempty i := (s.strata.get i).nonempty
+  locallyClosed i := (s.strata.get i).locallyClosed
+
+theorem toFrontierValid (s : Stratification model f constraints) :
+    TopologicalSpecification.Frontier.Valid s.toTopologicalValid s.toFrontierSpecification where
+  frontier_correct := s.incidence_correct
 
 end Stratification
 

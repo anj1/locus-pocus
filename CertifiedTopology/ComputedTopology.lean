@@ -1,6 +1,7 @@
 module
 
 public import CertifiedTopology.CADStratification
+public import CertifiedTopology.TopologicalSpecification
 public import Lean.Data.Json
 
 @[expose] public section
@@ -169,6 +170,32 @@ theorem component_correct (i : Fin s.cells.length) {x : Fin n → ℝ} (hx : x �
       ⋃ j : {j // s.labels.get i = s.labels.get j}, carrier s.cells j.val :=
   (closureTable model s.cells).component_correct (locus_closed model p q) s.cover
     (fun j => (s.cells.get j).connected) i hx
+
+noncomputable def toTopologicalSpecification (s : Intersection model p q) :
+    TopologicalSpecification (Fin n → ℝ) where
+  pieceCount := s.cells.length
+  carrier := ComputedTopology.carrier s.cells
+
+noncomputable def toComponentSpecification (s : Intersection model p q) :
+    TopologicalSpecification.Components s.toTopologicalSpecification where
+  labels i := s.labels.get i
+
+theorem toTopologicalValid (s : Intersection model p q) :
+    TopologicalSpecification.Valid s.toTopologicalSpecification (locus model p q) where
+  cover := s.cover
+  unique x i j hi hj := by
+    obtain ⟨c, _, unique⟩ := (s.partition x).mp
+      (s.contained _ (List.get_mem _ _) hi)
+    exact s.nodup.injective_get ((unique _ ⟨List.get_mem _ _, hi⟩).trans
+      (unique _ ⟨List.get_mem _ _, hj⟩).symm)
+  nonempty i := ⟨(s.cells.get i).sample.value, (s.cells.get i).sample_mem⟩
+  locallyClosed i := (s.cells.get i).locallyClosed
+
+theorem toComponentsValid (s : Intersection model p q) :
+    TopologicalSpecification.Components.Valid s.toTopologicalValid s.toComponentSpecification where
+  closed := locus_closed model p q
+  connected i := (s.cells.get i).connected
+  same_label i j := (closureTable model s.cells).same_label i j
 
 end Intersection
 

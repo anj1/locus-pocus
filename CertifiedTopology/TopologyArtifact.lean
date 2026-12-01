@@ -1,6 +1,6 @@
 module
 
-public import CertifiedTopology.ClosureComponents
+public import CertifiedTopology.TopologicalSpecification
 public import Mathlib.Topology.Homotopy.Contractible
 public import Mathlib.Topology.LocallyClosed
 
@@ -38,6 +38,19 @@ theorem Layout.incident_ofCells {C : Type} (cs : List C) (r : C → C → Bool)
   simp only [Layout.incident, Layout.ofCells, get]
 
 variable {X C : Type} [TopologicalSpace X]
+
+def Layout.toTopologicalSpecification (a : Layout C) (carrier : C → Set X) :
+    TopologicalSpecification X where
+  pieceCount := a.cells.length
+  carrier i := carrier (a.cells.get i)
+
+def Layout.toFrontierSpecification (a : Layout C) (carrier : C → Set X) :
+    TopologicalSpecification.Frontier (a.toTopologicalSpecification carrier) where
+  incident := a.incident
+
+def Layout.toComponentSpecification (a : Layout C) (carrier : C → Set X) :
+    TopologicalSpecification.Components (a.toTopologicalSpecification carrier) where
+  labels i := a.labels.get i
 
 /-- The specification relates only finite data to subsets of the original
     space. The frontier test must classify the entire target cell. -/
@@ -119,15 +132,37 @@ private theorem reachable (h : Valid a carrier S) (i j : Fin a.cells.length) :
         · exact .single (adj he (Or.inr hm'))
       exact (ih.trans hm₁).trans hm₂
 
+theorem same_label (h : Valid a carrier S) (i j : Fin a.cells.length) :
+    a.labels.get i = a.labels.get j ↔
+      (ClosureComponents.graph (fun k => carrier (a.cells.get k))).Reachable i j :=
+  (ClosureComponents.ClosureIncidence.computeLabels_correct (frontierGraph a) a.edge
+    (fun _ _ => Iff.rfl) i j).trans (h.reachable i j)
+
 theorem component_correct (h : Valid a carrier S) (i : Fin a.cells.length)
     {x : X} (hx : x ∈ carrier (a.cells.get i)) :
     connectedComponentIn S x =
-      ⋃ j : {j // a.labels.get i = a.labels.get j}, carrier (a.cells.get j.val) := by
-  have eq j : a.labels.get i = a.labels.get j ↔
-      (ClosureComponents.graph (fun k => carrier (a.cells.get k))).Reachable i j :=
-    (ClosureComponents.ClosureIncidence.computeLabels_correct (frontierGraph a) a.edge
-      (fun _ _ => Iff.rfl) i j).trans (h.reachable i j)
-  exact ClosureComponents.connectedComponentIn_eq_cells h.closed h.cover h.connected i hx _ eq
+      ⋃ j : {j // a.labels.get i = a.labels.get j}, carrier (a.cells.get j.val) :=
+  ClosureComponents.connectedComponentIn_eq_cells h.closed h.cover h.connected i hx _
+    (h.same_label i)
+
+theorem toTopologicalValid (h : Valid a carrier S) :
+    TopologicalSpecification.Valid (a.toTopologicalSpecification carrier) S where
+  cover := h.cover
+  unique := h.unique
+  nonempty := h.nonempty
+  locallyClosed := h.locallyClosed
+
+theorem toFrontierValid (h : Valid a carrier S) :
+    TopologicalSpecification.Frontier.Valid h.toTopologicalValid
+      (a.toFrontierSpecification carrier) where
+  frontier_correct := h.frontier_correct
+
+theorem toComponentsValid (h : Valid a carrier S) :
+    TopologicalSpecification.Components.Valid h.toTopologicalValid
+      (a.toComponentSpecification carrier) where
+  closed := h.closed
+  connected := h.connected
+  same_label := h.same_label
 
 end Valid
 end CertifiedTopology.TopologyArtifact
