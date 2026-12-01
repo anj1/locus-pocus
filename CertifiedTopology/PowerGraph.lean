@@ -138,6 +138,54 @@ theorem strip_locallyClosed (s : Slice ℝ) : IsLocallyClosed (Plane.strip s) :=
     cases l <;> cases u <;> simp [strip_unbounded, strip_lower, strip_upper, strip_bounded,
       isOpen_Iio, isOpen_Ioi, isOpen_Ioo]
 
+def mapSlice (f : A → B) : Slice A → Slice B
+  | .sectionAt a => .sectionAt (f a)
+  | .sector lo hi => .sector (lo.map f) (hi.map f)
+
+theorem mapSlice_injective {f : A → B} (hf : Function.Injective f) :
+    Function.Injective (mapSlice f) := by
+  have opt : Function.Injective (Option.map f) := by
+    intro a b h
+    cases a <;> cases b <;> simp_all [hf.eq_iff]
+  intro a b h
+  cases a <;> cases b <;> simp_all [mapSlice, hf.eq_iff, opt.eq_iff]
+
+def stripUnion {n : ℕ} (shape : Fin n → Slice ℝ) (rows : List (Fin n)) : Set ℝ :=
+  rows.foldr (fun j acc => Plane.strip (shape j) ∪ acc) ∅
+
+theorem mem_stripUnion {n : ℕ} (shape : Fin n → Slice ℝ) (rows : List (Fin n)) (x : ℝ) :
+    x ∈ stripUnion shape rows ↔ ∃ j ∈ rows, x ∈ Plane.strip (shape j) := by
+  induction rows with
+  | nil => simp [stripUnion]
+  | cons j rest ih =>
+    change x ∈ Plane.strip (shape j) ∪ stripUnion shape rest ↔ _
+    simp [ih]
+
+theorem frontier_of_cover {ps : List (Polynomial ℝ)} (d : Isolation.Diagram ps)
+    {n : ℕ} (shape : Fin n → Slice ℝ) (neighbors : Fin n → List (Fin n))
+    (inj : Function.Injective shape)
+    (rows : d.rows.map Prod.fst = (List.finRange n).map shape)
+    (closures : ∀ i, closure (Plane.strip (shape i)) = stripUnion shape (neighbors i))
+    (i j : Fin n) (x : ℝ) (hx : x ∈ Plane.strip (shape j)) :
+    j ∈ neighbors i ↔ x ∈ closure (Plane.strip (shape i)) := by
+  rw [closures, mem_stripUnion]
+  constructor
+  · exact fun h => ⟨j, h, hx⟩
+  · rintro ⟨k, hk, hxk⟩
+    obtain ⟨r, _, unique⟩ := d.partition x
+    have find (v : Fin n) (hv : x ∈ Plane.strip (shape v)) :
+        ∃ t ∈ d.rows, t.1 = shape v ∧ Univariate.contains t.1 x := by
+      have h : shape v ∈ d.rows.map Prod.fst := by
+        rw [rows]
+        exact List.mem_map_of_mem (List.mem_finRange v)
+      obtain ⟨t, ht, he⟩ := List.mem_map.mp h
+      exact ⟨t, ht, he, he.symm ▸ hv⟩
+    obtain ⟨t, ht, et, hxt⟩ := find j hx
+    obtain ⟨u, hu, eu, hxu⟩ := find k hxk
+    have htu := (unique t ⟨ht, hxt⟩).trans (unique u ⟨hu, hxu⟩).symm
+    have eq := inj (et.symm.trans ((congrArg Prod.fst htu).trans eu))
+    exact eq.symm ▸ hk
+
 theorem path_locallyClosed (q : Equation) (u : Bool) {A : Set ℝ} (hA : IsLocallyClosed A) :
     IsLocallyClosed (path q u '' A) := by
   have eq : path q u '' A = {p : Space | p.1.1 ∈ A} ∩ (path q u '' univ) := by
@@ -164,9 +212,11 @@ namespace Base
 /-- Interpret a labeled univariate decomposition as a base for lifting.
     The checker ties the finite signs to the diagram and checks each
     proposed closure relation against the exact real intervals. -/
-def ofDiagram {q : Equation} (d : Isolation.Diagram [q.radicand]) (signs : List Side)
+def ofDiagramWithCuts {q : Equation} {extra : List (Polynomial ℝ)}
+    (d : Isolation.Diagram (q.radicand :: extra)) (signs : List Side)
+    (tail : Fin signs.length → List Side)
     (shape : Fin signs.length → Slice ℝ) (injective : Function.Injective shape)
-    (layout : d.rows = (List.finRange signs.length).map (fun i => (shape i, [signs.get i])))
+    (layout : d.rows = (List.finRange signs.length).map (fun i => (shape i, signs.get i :: tail i)))
     (nonempty : ∀ i, (Plane.strip (shape i)).Nonempty)
     (incident : Fin signs.length → Fin signs.length → Bool)
     (correct : ∀ i j x, x ∈ Plane.strip (shape j) →
@@ -179,7 +229,7 @@ def ofDiagram {q : Equation} (d : Isolation.Diagram [q.radicand]) (signs : List 
     rw [layout] at hr
     obtain ⟨i, _, rfl⟩ := List.mem_map.mp hr
     refine ⟨i, hx, fun j hj => ?_⟩
-    have hm : (shape j, [signs.get j]) ∈ d.rows := by
+    have hm : (shape j, signs.get j :: tail j) ∈ d.rows := by
       rw [layout]
       exact List.mem_map_of_mem (List.mem_finRange j)
     exact injective (congrArg Prod.fst (hu _ ⟨hm,hj⟩))
@@ -187,11 +237,20 @@ def ofDiagram {q : Equation} (d : Isolation.Diagram [q.radicand]) (signs : List 
   locallyClosed i := strip_locallyClosed (shape i)
   contractible i := (Plane.convex_strip (shape i)).contractibleSpace (nonempty i)
   sign_correct i x hx := by
-    have h := d.valid (shape i, [signs.get i]) (by
+    have h := d.valid (shape i, signs.get i :: tail i) (by
       rw [layout]
       exact List.mem_map_of_mem (List.mem_finRange i)) x hx
-    simpa using h
+    exact (List.cons.inj h).1
   incident_correct := correct
+
+def ofDiagram {q : Equation} (d : Isolation.Diagram [q.radicand]) (signs : List Side)
+    (shape : Fin signs.length → Slice ℝ) (injective : Function.Injective shape)
+    (layout : d.rows = (List.finRange signs.length).map (fun i => (shape i, [signs.get i])))
+    (nonempty : ∀ i, (Plane.strip (shape i)).Nonempty)
+    (incident : Fin signs.length → Fin signs.length → Bool)
+    (correct : ∀ i j x, x ∈ Plane.strip (shape j) →
+      (incident i j = true ↔ x ∈ closure (Plane.strip (shape i)))) : Base q :=
+  ofDiagramWithCuts d signs (fun _ => []) shape injective layout nonempty incident correct
 
 end Base
 
@@ -266,7 +325,7 @@ theorem solve_nodup (d : Base q) : d.solve.cells.Nodup := by
 noncomputable def carrier (d : Base q) (c : d.Cell) : Set Space :=
   path q c.2 '' d.region c.1
 
-private theorem mem_solve (d : Base q) (c : d.Cell) :
+theorem mem_solve (d : Base q) (c : d.Cell) :
     c ∈ d.solve.cells ↔ c.2 ∈ branches (d.signs.get c.1) := by
   rcases c with ⟨i,u⟩
   simp [solve, compute, Layout.ofCells, List.mem_flatMap]

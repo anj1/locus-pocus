@@ -103,7 +103,7 @@ def project (fs : List (Aff K (n+1))) : List (Aff K n) :=
 inductive Slice (A : Type) where
   | sectionAt (r : A)
   | sector (lo hi : Option A)
-  deriving Repr
+  deriving Repr, DecidableEq
 
 namespace Slice
 

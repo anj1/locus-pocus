@@ -43,6 +43,13 @@ zero-based cell indices. Each `closure` array lists all cells contained in the
 closure of its row's cell, including that cell itself. Equal `component` values
 identify cells in the same connected component.
 
+The planner enumerates applicable reductions and coordinate choices. It ranks
+univariate plans using the degree of the squarefree projection union,
+coefficient bit sizes, and the number of potential branches. The score is a
+work estimate. Lean checks the selected certificate, and a rejected
+specialization leaves the remaining candidates and general CAD available.
+Use `--explain-plan` to see the selected steps and estimate.
+
 - The affine route searches for rational affine factors of the expanded
   equations. Lean verifies the factorization identities and computes the CAD,
   samples, closure table, and labels in exact rational arithmetic.
@@ -76,6 +83,23 @@ has zero radicand there. With `--stratify`, the report includes this
 directed closure table in `strata`. The `axes` field lists the base axis
 followed by the two axes corresponding to the entries of `upper`.
 
+The `square_pullback` route detects coordinates with even exponents throughout
+the input, halves those exponents, and tries graph elimination on the quotient.
+On a quadratic graph, each quotient coordinate reduces to
+`A(t) + B(t) * w`, where `w² = D(t)`. The planner derives the polynomials
+`D`, `A`, `B`, and `A² - B²D` that determine the signs of the branches.
+Lean checks these identities and their sign table, keeps branches with
+nonnegative squared coordinates, and glues signs at their zeros. The
+`squared_axes` list gives original coordinate indices. Cell signs are in
+the order of `axes`, with `null` for unsquared coordinates. The report also
+includes the projection polynomials and the indices used for each coordinate's
+sign tests.
+
+```sh
+python3 scripts/intersection.py trials/sphere-symmetric-quartic.json \
+  --explain-plan --stratify --lean /tmp/SquarePullback.lean
+```
+
 The general `cad` route computes directly from the sparse input. Its squarefree
 and common-root computations remove common coefficient factors from
 pseudo-remainders, checking separately where those factors vanish. When only
@@ -106,10 +130,10 @@ cylindrical partition. Its `strata` array gives each stratum's dimension and
 the indices of the strata making up its closure. Lean proves that these sets
 partition the input locus and that each stratum is locally closed and
 homeomorphic to an open subset of the reported Euclidean dimension.
-The generated Lean artifact exports `certifiedStrata` and
+On the CAD route, the generated Lean artifact exports `certifiedStrata` and
 `certifiedStratumClosure` and retains each stratum's exact formula.
-On the affine, power-graph, and square-fiber routes, the reported cells already satisfy
-the frontier condition.
+The affine, power-graph, square-fiber, and square-pullback routes already
+produce cells satisfying the frontier condition.
 
 Refinement computes the boundaries of the CAD cells and recurses on a
 residual of strictly smaller dimension. At each stage it respects the
