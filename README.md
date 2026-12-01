@@ -26,7 +26,7 @@ distinct real roots in increasing order. An empty equation list denotes the
 zero polynomial.
 
 ```sh
-source ~/src/lean/env.sh
+source ~/lean/env.sh
 cat > /tmp/intersection.json <<'EOF'
 [
   [[0, 1, 0, 1], [4, 0, 0, -1]],
@@ -148,10 +148,13 @@ when the input set is open or locally closed.
 
 ## Run
 
-The Lake project uses the supplied Lean 4.36.0 installation and its pinned mathlib checkout. Python 3 uses only its standard library.
+The Lake project uses the supplied Lean 4.36.0 installation. Python 3 uses only its standard library.
+
+Dependencies (Mathlib and its transitive packages) are local path dependencies resolved from the directory in the `PHYSLIB_PACKAGES` environment variable, so the Lake builds of an existing local checkout are reused and Mathlib is not recompiled. Set `MATHLIB_NO_CACHE_ON_UPDATE=1` as well; it skips Mathlib's post-update olean-cache fetch, which does not apply to path dependencies. Both are needed for `lake update` and for the first `lake build` after a fresh clone. Sourcing `~/lean/env.sh` exports both, or set them yourself:
 
 ```sh
-source ~/src/lean/env.sh
+export PHYSLIB_PACKAGES="$HOME/lean/physlib/.lake/packages"
+export MATHLIB_NO_CACHE_ON_UPDATE=1
 lake build
 lake env lean examples/Affine.lean
 lake env lean examples/Plane.lean
@@ -280,7 +283,7 @@ Run the existing quadric examples and regenerate the gallery with Lean,
 NumPy, and Matplotlib.
 
 ```bash
-source ~/src/lean/env.sh
+source ~/lean/env.sh
 lake build
 lake env lean examples/QuadricIntersection.lean
 lake env lean --run examples/QuadricStress.lean > /tmp/quadric-stress-inputs.json
@@ -349,7 +352,7 @@ It clips unbounded curves and sheets to the plot windows.
 Regenerate the PDF with Lean, NumPy, and Matplotlib.
 
 ```sh
-source ~/src/lean/env.sh
+source ~/lean/env.sh
 lake build
 lake env lean --run examples/QuarticStress.lean > /tmp/quartic-stress-inputs.json
 python3 examples/plot_quartic_stress.py /tmp/quartic-stress-inputs.json examples/quartic-stress.pdf
