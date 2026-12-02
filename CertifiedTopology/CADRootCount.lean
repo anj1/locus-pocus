@@ -21,7 +21,7 @@ def evalAtCut (p : Poly K n) (cut : Multi K n) : Multi K n :=
   p.evaluate cut
 
 omit [IsStrictOrderedRing K] in
-private theorem evalAtCut_correct (p : Poly K n) (cut : Multi K n) (x : Fin n → ℝ) :
+theorem evalAtCut_correct (p : Poly K n) (cut : Multi K n) (x : Fin n → ℝ) :
     Multi.evalHom model.hom x (evalAtCut p cut) =
       (specialized model p x).eval (Multi.evalHom model.hom x cut) := by
   let ev := Multi.evalHom model.hom x
@@ -42,7 +42,7 @@ def belowCut (s : ExactPoint model n) (cut : Multi K n)
   let a := s.extend (AlgebraicRoot.rootSample s.model r).val
   decide (a.point (Fin.last n) < Multi.evalHom a.coefficients (fun i => a.point i.castSucc) cut)
 
-private theorem belowCut_correct (s : ExactPoint model n) (cut : Multi K n)
+theorem belowCut_correct (s : ExactPoint model n) (cut : Multi K n)
     (r : AlgebraicRoot.Root s.model) :
     belowCut s cut r = true ↔ r.value < Multi.evalHom model.hom s.value cut := by
   let v := AlgebraicRoot.rootSample s.model r

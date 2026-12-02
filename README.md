@@ -173,6 +173,126 @@ over the same exact coefficient fields. Its `relativeClosure_eq` theorem
 describes which strata make up the closure inside the input set, including
 when the input set is open or locally closed.
 
+The first refinement layer reuses the solved intersection as a
+`Classification`. Layer assembly retains certified negative incidence
+entries, so report generation skips containment for distinct pieces in the
+same upper layer and for the excluded direction between layers.
+
+`BoundaryLabels.Partition` records a target, a batch of source indices,
+nonempty pieces, constant closure labels, and original-cell ownership.
+`commonWitness` certifies simultaneous intersections; `globally_disjoint`
+requires coverage of every possible meeting before turning absence into
+global disjointness. The geometric producer classifies all supported
+quantifier-free descriptions together and reads labels from exact samples.
+Unsupported sources remain explicit: only uncovered pairs reach the existing
+box/prefix tests and quantified solver. No Python polynomial recognizers
+were added.
+
+Components use linear-size stars for realized label sets, with residual
+joins for uncovered pairs. The existing verified merge routine processes
+these joins in the previous report's row order, preserving its numeric
+component representatives. This reduces the number of joins, but is not a verified
+near-linear union-find implementation. Public `closure_overlap` rows still
+expand the symmetric cliques.
+
+Default intersection refinement now consumes the shared boundary batch.
+`Partition.wall_correct` identifies its cuts with the entire original cell
+boundary wall. `cutLayerFromWall` then certifies new-piece compatibility and
+strict dimension decrease using the existing recursion. A structural formula
+cost chooses between equivalent trace-piece and original boundary formulas,
+avoiding an expanded root source when it would make the representation
+larger. This estimate does not guarantee minimum runtime. Earlier closure
+constraints continue into the residual. General open/locally closed formulas
+retain the existing relative-closure recursion.
+
+`StraightLiftCertificate` now produces and checks one certificate for all
+sections and sectors of a stack over a positive straight base germ at zero.
+`CandidateFences` isolates the nonzero normalized endpoint polynomial;
+`StraightStackLimits` assigns every section rank a finite candidate or an
+infinite limit. `StackTraceGeometry` proves the resulting section and sector
+closure formulas, including sectors whose endpoints coalesce.
+`StraightBoundaryLabels.liftedPartition` checks their labels on the entire
+endpoint fiber for the original lifted cell codes. A zero-incoming candidate
+is retained for completeness without creating spurious section labels.
+`CADUnionRootCount` and `GermRootCount.countsLifted` reuse the source
+projection already certified by lifting. Refinement of the counting base
+preserves the original stack's ordered root union.
+
+`BoundaryLabels.onBoundary` accepts these local trace descriptions without
+requiring descriptions of the entire ambient closures. `closureFor_correct`
+retains the uncovered region as an explicit quantified residual. Global
+absence still requires global coverage; absence on one fiber alone does not
+establish disjointness.
+
+`GermSign` and `NestedGermSign` compute certified polynomial and rational
+signs for one-sided and nested positive germs, including ε infinitesimal
+relative to every positive power of δ. `ShellTrace` proves the four-side
+collar identity, adds central-fiber closure separately, and checks angular
+row coverage including point rows. `ShellProjection` substitutes the square
+sides, projects the angular coordinate with degree/nullification tests,
+and normalizes candidate height polynomials. Its completeness theorem
+currently covers finite limits of projection roots, not all labeled trace
+endpoints.
+
+The complete algebraic-arc and residue-probe shell producers remain
+unfinished. Automatic selection/integration of straight trace batches in
+normal general-CAD dispatch, translated and reversed germs, algebraic-arc
+vanishing orders, endpoint completeness for the angular sweeps, nested
+collar probes, and the wedge comparison still require work. The full
+five-stage release gate has not been met.
+
+Run the stage benchmark with the same dependency environment as Lake:
+
+```sh
+python scripts/benchmark_cad.py --memory --timeout 60 --output cad-stages.jsonl trials/*.json
+python scripts/benchmark_cad.py --pairwise --timeout 60 --output cad-pairwise.jsonl trials/*.json
+python scripts/benchmark_straight.py --memory --timeout 60 --output straight-stages.jsonl
+python -m unittest discover -s tests -p test_cad_postprocessing.py
+```
+
+Each input runs through forced general CAD and normal dispatch. Forced CAD
+reports lifting, boundary-label production, raw overlap, refinement,
+incidence-row materialization, and component-label timings. Stage events
+are flushed before and after work; timeouts retain the last completed and
+active stages. Certificate checking measures separate Lean elaboration and
+kernel replay, not execution of a runtime checker. Specialized normal
+dispatch is timed end to end. The process timeout applies separately to
+execution and replay. `--memory` samples the summed RSS of each process tree
+every 20 ms; this is a sampled resident-memory peak, including shared pages
+counted in each process. The pairwise variant disables batched geometry;
+it retains classification reuse and assembly exclusions, and uses the original
+refinement wall.
+
+The [straight-stack comparison](research/straight-stack-trials.jsonl) uses
+identical lifts in both routes and a 15-second process budget. Simultaneous
+production/checking completes for distinct sections, coalescing sections,
+and the composite fixture with a nullified endpoint, an unused candidate,
+and an escaping section. The composite lift takes about 1.8 s, normalization
+and isolation 3 ms, production 477 ms, and checking 483 ms. Quantified closure
+of the same original rows times out in all three fixtures. These are local
+stack measurements, not completed end-to-end hard-trial improvements.
+
+The [current trial sweep](research/boundary-label-current-trials.jsonl)
+records stage boundaries, supported-source counts, and sampled process-tree
+RSS with a 15-second process budget. All six forced-CAD executions still
+time out: three in lifting and three in raw overlap. None of the three
+completed lifts has a source supported by the present geometric producer.
+Normal dispatch completes five inputs and times out on `icecream`.
+This records no hard-case completion improvement.
+
+The earlier prototype's recorded [trial sweep](research/boundary-label-trials.jsonl) uses a
+15-second process budget. All six forced-CAD executions time out: three
+in lifting and three in raw overlap. Normal dispatch completes five inputs
+and times out on `icecream`. All six forced-CAD symbolic certificates replay
+successfully; replay does not establish runtime completion or a speedup.
+
+On the [crossing fixture](research/boundary-label-crossing.json), the
+[earlier prototype comparison](research/boundary-label-crossing-results.jsonl) takes
+355 ms for batch production plus overlap and 1,479 ms for pairwise overlap.
+Both complete forced runs take about 42.7 seconds; refinement and incidence
+materialization dominate. These individual runs establish no end-to-end
+speedup.
+
 ## Run
 
 The Lake project uses the supplied Lean 4.36.0 installation. Python 3 uses only its standard library.

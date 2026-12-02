@@ -165,26 +165,12 @@ structure Layer (model : RealModel K) (d : ℕ) (f : Prenex K n) (compatible : L
   compatible_upper : ∀ s ∈ upper, ∀ g ∈ compatible,
     s.carrier ⊆ g.carrier model ∨ Disjoint s.carrier (g.carrier model)
 
-def cutLayer (model : RealModel K) (d : ℕ) (f : Prenex K n) (constraints : List (Prenex K n))
-    (thin : ThinAt (d+1) (f.carrier model)) :
+def cutLayerFromWall (model : RealModel K) (d : ℕ) (f : Prenex K n) (constraints : List (Prenex K n))
+    (thin : ThinAt (d+1) (f.carrier model)) (cs : Classification model f constraints)
+    (wall : Prenex K n)
+    (wall_eq : wall.carrier model =
+      ⋃ i : Fin cs.cells.length, closure (cs.cells.get i).carrier \ (cs.cells.get i).carrier) :
     Layer model d f constraints := by
-  let cs := classify model f constraints
-  let boundary (c : ComputableCAD.Cell model n) := (describeCellClosure c).subtract (describeCell c)
-  let walls := cs.cells.map boundary
-  let wall := Prenex.union walls
-  have wall_eq : wall.carrier model =
-      ⋃ i : Fin cs.cells.length, closure (cs.cells.get i).carrier \ (cs.cells.get i).carrier := by
-    ext x
-    simp only [wall,Prenex.carrier_union,mem_iUnion,exists_prop,walls,List.mem_map]
-    constructor
-    · rintro ⟨a,⟨c,hc,rfl⟩,hx⟩
-      obtain ⟨i,rfl⟩ := List.get_of_mem hc
-      rw [Prenex.carrier_subtract,describeCellClosure_correct,describeCell_correct] at hx
-      exact ⟨i,hx⟩
-    · rintro ⟨i,hx⟩
-      refine ⟨boundary (cs.cells.get i),⟨cs.cells.get i,List.get_mem _ _,rfl⟩,?_⟩
-      rw [Prenex.carrier_subtract,describeCellClosure_correct,describeCell_correct]
-      exact hx
   have wallClosed : IsClosed (wall.carrier model) := by
     rw [wall_eq]
     apply isClosed_iUnion_of_finite
@@ -269,6 +255,31 @@ def cutLayer (model : RealModel K) (d : ℕ) (f : Prenex K n) (constraints : Lis
     exact (cs.compatible c hc g hg).imp (fun h => sub.trans h)
       (fun h => h.mono_left sub)
 
+def cutLayerClassified (model : RealModel K) (d : ℕ) (f : Prenex K n) (constraints : List (Prenex K n))
+    (thin : ThinAt (d+1) (f.carrier model))
+    (cs : Classification model f constraints) : Layer model d f constraints := by
+  let boundary (c : ComputableCAD.Cell model n) := (describeCellClosure c).subtract (describeCell c)
+  let walls := cs.cells.map boundary
+  let wall := Prenex.union walls
+  have wall_eq : wall.carrier model =
+      ⋃ i : Fin cs.cells.length, closure (cs.cells.get i).carrier \ (cs.cells.get i).carrier := by
+    ext x
+    simp only [wall,Prenex.carrier_union,mem_iUnion,exists_prop,walls,List.mem_map]
+    constructor
+    · rintro ⟨a,⟨c,hc,rfl⟩,hx⟩
+      obtain ⟨i,rfl⟩ := List.get_of_mem hc
+      rw [Prenex.carrier_subtract,describeCellClosure_correct,describeCell_correct] at hx
+      exact ⟨i,hx⟩
+    · rintro ⟨i,hx⟩
+      refine ⟨boundary (cs.cells.get i),⟨cs.cells.get i,List.get_mem _ _,rfl⟩,?_⟩
+      rw [Prenex.carrier_subtract,describeCellClosure_correct,describeCell_correct]
+      exact hx
+  exact cutLayerFromWall model d f constraints thin cs wall wall_eq
+
+def cutLayer (model : RealModel K) (d : ℕ) (f : Prenex K n) (constraints : List (Prenex K n))
+    (thin : ThinAt (d+1) (f.carrier model)) : Layer model d f constraints :=
+  cutLayerClassified model d f constraints thin (classify model f constraints)
+
 structure Stratification (model : RealModel K) (f : Prenex K n) (constraints : List (Prenex K n)) where
   strata : List (Stratum model n)
   nodup : strata.Nodup
@@ -276,6 +287,11 @@ structure Stratification (model : RealModel K) (f : Prenex K n) (constraints : L
   disjoint_strata : ∀ a ∈ strata, ∀ b ∈ strata, a ≠ b → Disjoint a.carrier b.carrier
   frontier : ∀ a ∈ strata, ∀ b ∈ strata, b.carrier ⊆ closure a.carrier ∨ Disjoint b.carrier (closure a.carrier)
   compatible : ∀ a ∈ strata, ∀ g ∈ constraints, a.carrier ⊆ g.carrier model ∨ Disjoint a.carrier (g.carrier model)
+  excluded : Fin strata.length → Fin strata.length → Bool := fun _ _ => false
+  excluded_correct : ∀ i j, excluded i j = true →
+    Disjoint (strata.get j).carrier (closure (strata.get i).carrier) := by
+      intros; contradiction
+
 
 def assemble {d : ℕ} {f : Prenex K n} {constraints : List (Prenex K n)}
     (layer : Layer model d f constraints)
@@ -297,7 +313,7 @@ def assemble {d : ℕ} {f : Prenex K n} {constraints : List (Prenex K n)}
       rwa [describeClosure_correct] at h
     · exact Or.inr ((layer.avoidsLowerClosure b hb).mono_right (closure_mono (below a ha)))
     · exact rest.frontier a ha b hb
-  refine ⟨layer.upper ++ rest.strata,?_,?_,?_,frontier,?_⟩
+  refine ⟨layer.upper ++ rest.strata,?_,?_,?_,frontier,?_,?_,?_⟩
   · rw [List.nodup_append']
     exact ⟨layer.nodup,rest.nodup,fun {a} ha hb => by
       obtain ⟨x,hx⟩ := a.nonempty
@@ -318,10 +334,48 @@ def assemble {d : ℕ} {f : Prenex K n} {constraints : List (Prenex K n)}
     rcases List.mem_append.mp ha with ha | ha
     · exact layer.compatible_upper a ha g hg
     · exact rest.compatible a ha g (List.mem_append_left _ hg)
+  · exact fun i j =>
+      if hi : i.val < layer.upper.length then
+        if j.val < layer.upper.length then i != j else false
+      else if j.val < layer.upper.length then true
+      else rest.excluded ⟨i.val - layer.upper.length, by have := i.isLt; have := j.isLt; simp_all only [List.length_append]; omega⟩
+        ⟨j.val - layer.upper.length, by have := i.isLt; have := j.isLt; simp_all only [List.length_append]; omega⟩
+  · intro i j
+    split
+    · rename_i hi
+      split
+      · rename_i hj
+        intro ne
+        have ei : (layer.upper ++ rest.strata).get i = layer.upper.get ⟨i.val, hi⟩ := by
+          simp [List.get_eq_getElem, List.getElem_append_left hi]
+        have ej : (layer.upper ++ rest.strata).get j = layer.upper.get ⟨j.val, hj⟩ := by
+          simp [List.get_eq_getElem, List.getElem_append_left hj]
+        rw [ei, ej]
+        apply layer.upperFrontier _ (List.get_mem _ _) _ (List.get_mem _ _)
+        intro eq
+        have := layer.nodup.injective_get eq
+        exact (bne_iff_ne.mp ne) (Fin.ext (congrArg (fun k : Fin layer.upper.length => k.val) this))
+      · intro h; contradiction
+    · rename_i hi
+      split
+      · rename_i hj
+        intro _
+        have ei : (layer.upper ++ rest.strata).get i =
+            rest.strata.get ⟨i.val - layer.upper.length, by have := i.isLt; have := j.isLt; simp_all only [List.length_append]; omega⟩ := by
+          simp [List.get_eq_getElem, List.getElem_append_right (Nat.le_of_not_gt hi)]
+        have ej : (layer.upper ++ rest.strata).get j = layer.upper.get ⟨j.val, hj⟩ := by
+          simp [List.get_eq_getElem, List.getElem_append_left hj]
+        rw [ei, ej]
+        exact (layer.avoidsLowerClosure _ (List.get_mem _ _)).mono_right
+          (closure_mono (below _ (List.get_mem _ _)))
+      · rename_i hj
+        intro h
+        simpa [List.get_eq_getElem, List.getElem_append_right (Nat.le_of_not_gt hi),
+          List.getElem_append_right (Nat.le_of_not_gt hj)] using rest.excluded_correct _ _ h
 
 def emptyStratification (f : Prenex K n) (constraints : List (Prenex K n))
     (empty : f.carrier model = ∅) : Stratification model f constraints :=
-  ⟨[],by simp,fun x => by simp [empty],by simp,by simp,by simp⟩
+  ⟨[],by simp,fun x => by simp [empty],by simp,by simp,by simp,fun _ _ => false,by intros; contradiction⟩
 
 def stratifyCell (f : Prenex K n) (c : ComputableCAD.Cell model n)
     (eq : f.carrier model = c.carrier) : Stratification model f [] where
@@ -353,7 +407,7 @@ def stratifyPoints (f : Prenex K n) (constraints : List (Prenex K n))
     obtain ⟨cb,hcb,rfl⟩ := List.mem_map.mp hb
     rw [Stratum.ofCell_carrier,Stratum.ofCell_carrier]
     exact disjoint_left.mpr fun x hx hy => different (congrArg Stratum.ofCell (unique ca cb hca hcb hx hy))
-  refine ⟨cells.map Stratum.ofCell,?_,?_,noOverlap,?_,?_⟩
+  refine ⟨cells.map Stratum.ofCell,?_,?_,noOverlap,?_,?_,fun _ _ => false,by intros; contradiction⟩
   · apply nodup.map_on
     intro a ha b hb he
     have h := congrArg Stratum.carrier he
@@ -407,6 +461,26 @@ def stratifyWith (model : RealModel K) : (d : ℕ) → (f : Prenex K n) → (con
       | none => assemble layer (stratifyWith model d layer.lower _ layer.thin)
     else assemble layer (emptyStratification layer.lower _
       (not_nonempty_iff_eq_empty.mp fun hp => h ((Prenex.hasPoint_correct model layer.lower).mpr hp)))
+/-- Finish a supplied initial layer through the same dimension descent. -/
+def stratifyLayer (model : RealModel K) (f : Prenex K n) (constraints : List (Prenex K n))
+    (layer : Layer model n f constraints) : Stratification model f constraints := by
+  cases n with
+  | zero => exact assemble layer (emptyStratification layer.lower _
+      ((ThinAt.zero_iff_empty _).mp layer.thin))
+  | succ d =>
+    if h : layer.lower.hasPoint model = true then
+      match pointStratification? model layer.lower
+        (constraints ++ layer.upper.map (fun s => describeClosure model s.description)) with
+      | some points => exact assemble layer points
+      | none => exact assemble layer (stratifyWith model d layer.lower _ layer.thin)
+    else exact assemble layer (emptyStratification layer.lower _
+      (not_nonempty_iff_eq_empty.mp fun hp => h ((Prenex.hasPoint_correct model layer.lower).mpr hp)))
+
+/-- Reuse a solved lift for the first layer; recursive residuals keep the general route. -/
+def stratifyClassified (model : RealModel K) (f : Prenex K n) (constraints : List (Prenex K n))
+    (cs : Classification model f constraints) : Stratification model f constraints :=
+  stratifyLayer model f constraints
+    (cutLayerClassified model n f constraints (ThinAt.aboveAmbient (Nat.lt_succ_self _) _) cs)
 
 def stratify (model : RealModel K) (f : Prenex K n) : Stratification model f [] :=
   stratifyWith model n f [] (ThinAt.aboveAmbient (Nat.lt_succ_self _) _)
@@ -432,7 +506,7 @@ def checkContainment (b : Stratum model n) (f : Prenex K n) : Bool :=
   | .matrix g => g.atSample b.sample
   | f => b.description.inside model f
 
-private theorem checkContainment_correct (b : Stratum model n) (f : Prenex K n)
+theorem checkContainment_correct (b : Stratum model n) (f : Prenex K n)
     (h : b.carrier ⊆ f.carrier model ∨ Disjoint b.carrier (f.carrier model))
     {x : Fin n → ℝ} (hx : x ∈ b.carrier) :
     checkContainment b f = true ↔ x ∈ f.carrier model := by
@@ -446,18 +520,18 @@ private theorem checkContainment_correct (b : Stratum model n) (f : Prenex K n)
       fun hm => alt.mpr hm b.sample_mem⟩
   | _ => exact (Prenex.inside_correct model _ _).trans alt
 
-def incidenceRow (i : Fin s.strata.length) : Fin s.strata.length → Bool :=
+def uncachedIncidenceRow (i : Fin s.strata.length) : Fin s.strata.length → Bool :=
   if s.strata.length ≤ 1 || (s.strata.get i).dimension == 0 then fun j => i == j
   else
     let desc := describeClosure model (s.strata.get i).description
     fun j => i == j || checkContainment (s.strata.get j) desc
 
-def incidence (i j : Fin s.strata.length) : Bool := s.incidenceRow i j
+def uncachedIncidence (i j : Fin s.strata.length) : Bool := s.uncachedIncidenceRow i j
 
-theorem incidence_correct (i j : Fin s.strata.length) (x : Fin n → ℝ)
+theorem uncachedIncidence_correct (i j : Fin s.strata.length) (x : Fin n → ℝ)
     (hx : x ∈ (s.strata.get j).carrier) :
-    s.incidence i j = true ↔ x ∈ closure (s.strata.get i).carrier := by
-  unfold incidence incidenceRow
+    s.uncachedIncidence i j = true ↔ x ∈ closure (s.strata.get i).carrier := by
+  unfold uncachedIncidence uncachedIncidenceRow
   by_cases he : i = j
   · subst j
     split <;> simpa only [beq_self_eq_true, Bool.true_or, true_iff] using
@@ -480,6 +554,21 @@ theorem incidence_correct (i j : Fin s.strata.length) (x : Fin n → ℝ)
         rw [eq]
         exact s.frontier _ (List.get_mem _ i) _ (List.get_mem _ j)
       exact (checkContainment_correct _ f h hx).trans (Iff.of_eq (congrArg (x ∈ ·) eq))
+
+def incidenceRow (i : Fin s.strata.length) : Fin s.strata.length → Bool :=
+  let fallback := s.uncachedIncidenceRow i
+  fun j => if s.excluded i j then false else fallback j
+
+def incidence (i j : Fin s.strata.length) : Bool := s.incidenceRow i j
+
+theorem incidence_correct (i j : Fin s.strata.length) (x : Fin n → ℝ)
+    (hx : x ∈ (s.strata.get j).carrier) :
+    s.incidence i j = true ↔ x ∈ closure (s.strata.get i).carrier := by
+  unfold incidence incidenceRow
+  split
+  · rename_i h
+    exact iff_of_false Bool.false_ne_true (fun hy => disjoint_left.mp (s.excluded_correct i j h) hx hy)
+  · exact s.uncachedIncidence_correct i j x hx
 
 theorem relativeClosure_eq (i : Fin s.strata.length) :
     closure (s.strata.get i).carrier ∩ f.carrier model =

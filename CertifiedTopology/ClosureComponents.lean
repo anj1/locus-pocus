@@ -165,6 +165,33 @@ private theorem fold_merges {n : ℕ} (es : List (Fin n × Fin n))
     · exact fold_preserves es _ (merge_edge initial e)
     · exact ih _ h
 
+/-- A sparse list of certified graph edges is enough: completeness requires
+that every graph edge's endpoints are connected by the emitted joins, not
+that the list enumerates every edge. -/
+theorem spanningLabels_correct (G : SimpleGraph (Fin n)) (es : List (Fin n × Fin n))
+    (valid : ∀ e ∈ es, G.Adj e.1 e.2)
+    (spans : ∀ i j, G.Adj i j →
+      (es.foldl merge (Vector.ofFn id)).get i = (es.foldl merge (Vector.ofFn id)).get j)
+    (i j : Fin n) :
+    (es.foldl merge (Vector.ofFn id)).get i = (es.foldl merge (Vector.ofFn id)).get j ↔
+      G.Reachable i j := by
+  constructor
+  · apply fold_sound es valid (Vector.ofFn id)
+    intro a b h
+    have : a = b := by simpa only [get_ofFn, id_eq] using h
+    subst b
+    exact SimpleGraph.Reachable.refl a
+  · rw [SimpleGraph.reachable_iff_reflTransGen]
+    intro h
+    induction h with
+    | refl => rfl
+    | @tail a b _ hab ih => exact ih.trans (spans a b hab)
+
+/-- Every emitted join remains merged after the whole list is processed. -/
+theorem join_mem_labels (es : List (Fin n × Fin n)) (e : Fin n × Fin n) (he : e ∈ es) :
+    (es.foldl merge (Vector.ofFn id)).get e.1 = (es.foldl merge (Vector.ofFn id)).get e.2 :=
+  fold_merges es _ e he
+
 theorem computeLabels_correct (G : SimpleGraph (Fin n)) (edge : Fin n → Fin n → Bool)
     (correct : ∀ i j, edge i j = true ↔ G.Adj i j) (i j : Fin n) :
     (computeLabels edge).get i = (computeLabels edge).get j ↔ G.Reachable i j := by
@@ -185,6 +212,7 @@ theorem computeLabels_correct (G : SimpleGraph (Fin n)) (edge : Fin n → Fin n 
     | refl => rfl
     | @tail a b _ hab ih =>
       exact ih.trans (fold_merges (edges edge) (Vector.ofFn id) (a,b) ((mem _).mpr hab))
+
 
 theorem same_label (d : ClosureIncidence cells) (i j : Fin n) :
     d.labels.get i = d.labels.get j ↔ (graph cells).Reachable i j :=
