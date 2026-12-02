@@ -136,17 +136,20 @@ def countsSources (model : RealModel K) (ps : List (Poly K 1)) {f : ℕ} (cuts :
 /-- Post-lift producer: reuse the existing base's source-projection proof.
 Only the boundary-fence tests and base description are decomposed again;
 the full source projection is proof data and is not recomputed at runtime. -/
-def countsLifted (b : ComputableCAD.Cell model 1) (ps : List (Poly K 1))
+def countsOnGerm (onGerm : ComputableCAD.Cell model 1 → Prop) (splitAt : Multi K 1)
+    (recognize : (c : ComputableCAD.Cell model 1) →
+      Option (PLift (onGerm c)))
+    (b : ComputableCAD.Cell model 1) (ps : List (Poly K 1))
     (invariant : b.Invariant (ComputableCAD.project ps)) {f : ℕ}
     (cuts : Vector (Multi K 1) f) :
     Option {values : Vector ℕ f // ∃ c : ComputableCAD.Cell model 1,
-      c.carrier ⊆ b.carrier ∧ (∀ᶠ t in 𝓝[>] (0 : ℝ), ![t] ∈ c.carrier) ∧
+      c.carrier ⊆ b.carrier ∧ onGerm c ∧
       ∀ i x, x ∈ c.carrier → values.get i =
         countBelow (sortedRoots (specialized model (stackSource b ps) x))
           (Multi.evalHom model.hom x (cuts.get i))} := by
   let plan := (describeCell b).compile model
   let fences := cuts.toList.flatMap (fun cut => ps.map (fun p => evalAtCut p cut))
-  let d := ComputableCAD.cad model 1 (Multi.coordinate 0 :: (plan.tests ++ fences))
+  let d := ComputableCAD.cad model 1 (splitAt :: (plan.tests ++ fences))
   let invPlan (c : {c // c ∈ d.cells}) : c.val.Invariant plan.tests :=
     fun x hx q hq => d.invariant c.val c.property x hx q
       (List.mem_cons_of_mem _ (List.mem_append_left _ hq))
@@ -168,20 +171,30 @@ def countsLifted (b : ComputableCAD.Cell model 1) (ps : List (Poly K 1))
         apply d.invariant c.val c.property x hx
         exact List.mem_cons_of_mem _ (List.mem_append_right _ (List.mem_flatMap.mpr
           ⟨cuts.get i,by simp [Vector.get],List.mem_map.mpr ⟨p,hp,rfl⟩⟩))
-      match chart? model c.val inv with
+      match recognize c.val with
       | none => none
       | some chart =>
         let values := unionCountsAt c.val.sample ps cuts
-        some (⟨values,c.val,contained,(by simpa only [chart.property] using chart.val.germ),fun i x hx => by
+        some (⟨values,c.val,contained,chart.down,fun i x hx => by
           rw [unionCountsAt_correct c.val ps cuts inv i,
             stackSource_roots_eq b c.val ps invariant inv x (contained hx) hx]
           exact union_rootCount_uniform c.val ps (cuts.get i) inv (fence i) x hx⟩ :
           {values : Vector ℕ f // ∃ cell : ComputableCAD.Cell model 1,
-            cell.carrier ⊆ b.carrier ∧ (∀ᶠ t in 𝓝[>] (0 : ℝ), ![t] ∈ cell.carrier) ∧
+            cell.carrier ⊆ b.carrier ∧ onGerm cell ∧
               ∀ i x, x ∈ cell.carrier → values.get i =
                 countBelow (sortedRoots (specialized model (stackSource b ps) x))
                   (Multi.evalHom model.hom x (cuts.get i))})
     else none
   exact d.cells.attach.findSome? attempt
+
+/-- Positive-at-zero specialization of the chart-independent counting pass. -/
+def countsLifted (b : ComputableCAD.Cell model 1) (ps : List (Poly K 1))
+    (invariant : b.Invariant (ComputableCAD.project ps)) {f : ℕ}
+    (cuts : Vector (Multi K 1) f) :=
+  countsOnGerm (model := model) (fun c => ∀ᶠ t in 𝓝[>] (0 : ℝ), ![t] ∈ c.carrier)
+    (Multi.coordinate 0) (fun c =>
+    let inv : c.Invariant [] := fun _ _ _ h => (List.not_mem_nil h).elim
+    (chart? model c inv).map fun chart =>
+      ⟨by simpa only [chart.property] using chart.val.germ⟩) b ps invariant cuts
 
 end CertifiedTopology.GermRootCount

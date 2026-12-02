@@ -218,6 +218,23 @@ is retained for completeness without creating spurious section labels.
 projection already certified by lifting. Refinement of the counting base
 preserves the original stack's ordered root union.
 
+The general CAD intersection solver selects straight traces automatically for
+moving planar rows. On an open base interval it measures positive distance
+from each finite endpoint, using the increasing or decreasing direction as
+appropriate. All selected rows of the stack share the same fence counts.
+At an irrational endpoint, the solver can isolate the candidate heights in
+an exact algebraic extension and express their comparisons in the original
+coefficient field. This handles a height polynomial that vanishes identically
+at the endpoint.
+
+Over the base itself, `closure_over_base` identifies each row's closure with
+its closed vertical slice, including the adjacent section boundaries of a
+sector. The solver joins that slice to the endpoint traces using the original
+base, height polynomial, and row index. Independent upper coordinates extend
+the formula by a product with their closed slices. Component and refinement
+computations reuse the resulting closure labels. A row without a complete
+description keeps its existing closure computation.
+
 `BoundaryLabels.onBoundary` accepts these local trace descriptions without
 requiring descriptions of the entire ambient closures. `closureFor_correct`
 retains the uncovered region as an explicit quantified residual. Global
@@ -234,19 +251,25 @@ and normalizes candidate height polynomials. Its completeness theorem
 currently covers finite limits of projection roots, not all labeled trace
 endpoints.
 
-The complete algebraic-arc and residue-probe shell producers remain
-unfinished. Automatic selection/integration of straight trace batches in
-normal general-CAD dispatch, translated and reversed germs, algebraic-arc
-vanishing orders, endpoint completeness for the angular sweeps, nested
-collar probes, and the wedge comparison still require work. The full
-five-stage release gate has not been met.
+The remaining algebraic-arc and residue-probe shell work includes vanishing
+orders along arcs, endpoint completeness for angular sweeps, nested collar
+probes, and the wedge comparison. The full five-stage release gate remains
+open.
 
-Run the stage benchmark with the same dependency environment as Lake:
+Run the straight-lift regressions and the paired stack benchmark from the
+repository root with the project's Lake environment loaded.
+
+```sh
+lake build CertifiedTopology.ComputedTopology
+lake env lean --run tests/StraightDispatch.lean
+python scripts/benchmark_straight.py --memory --timeout 15 --output straight-stages.jsonl
+```
+
+The general CAD stage benchmark uses the same dependency environment.
 
 ```sh
 python scripts/benchmark_cad.py --memory --timeout 60 --output cad-stages.jsonl trials/*.json
 python scripts/benchmark_cad.py --pairwise --timeout 60 --output cad-pairwise.jsonl trials/*.json
-python scripts/benchmark_straight.py --memory --timeout 60 --output straight-stages.jsonl
 python -m unittest discover -s tests -p test_cad_postprocessing.py
 ```
 
@@ -263,14 +286,14 @@ counted in each process. The pairwise variant disables batched geometry;
 it retains classification reuse and assembly exclusions, and uses the original
 refinement wall.
 
-The [straight-stack comparison](research/straight-stack-trials.jsonl) uses
-identical lifts in both routes and a 15-second process budget. Simultaneous
-production/checking completes for distinct sections, coalescing sections,
-and the composite fixture with a nullified endpoint, an unused candidate,
-and an escaping section. The composite lift takes about 1.8 s, normalization
-and isolation 3 ms, production 477 ms, and checking 483 ms. Quantified closure
-of the same original rows times out in all three fixtures. These are local
-stack measurements, not completed end-to-end hard-trial improvements.
+With a 15-second process budget, the simultaneous checker accepted all three
+straight-stack fixtures. They cover distinct sections, coalescing sections,
+and a composite stack with a nullified endpoint, an unused candidate, and an
+escaping section. On the composite fixture the lift took 2,084 ms, certificate
+production took 539 ms, and checking took 543 ms. The quantified computation
+on the same original rows reached the time limit in all three fixtures.
+These timings measure the local stack comparison.
+[Recorded stages and memory samples](research/straight-stack-trials.jsonl)
 
 The [current trial sweep](research/boundary-label-current-trials.jsonl)
 records stage boundaries, supported-source counts, and sampled process-tree

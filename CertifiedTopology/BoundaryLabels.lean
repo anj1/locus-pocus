@@ -444,27 +444,34 @@ def fromLift? (model : RealModel K) (cells : Vector (ComputableCAD.Cell model n)
       exact (selected i).property))
   else exact none
 
-/-- A lift may certify only some source closures. The batch records exactly
-those sources; missing sources must never contribute negative information. -/
-def fromLiftPartial? (model : RealModel K) (cells : Vector (ComputableCAD.Cell model n) k)
-    (target : Prenex K n) : Option ((sources : Finset (Fin k)) × Partition model cells target sources) := by
-  let entries := fun i => matrixClosure? (cells.get i)
-  let sources := Finset.univ.filter fun i => (entries i).isSome
+/-- Classify the supported closures together. Materialize each optional matrix
+once so that source selection and formula construction share its computation. -/
+def fromMatrices? (model : RealModel K) (cells : Vector (ComputableCAD.Cell model n) k)
+    (target : Prenex K n) (entry : (i : Fin k) →
+      Option {g : SignFormula K n // (Prenex.matrix g).carrier model = closure (cells.get i).carrier}) :
+    Option ((sources : Finset (Fin k)) × Partition model cells target sources) := by
+  let entries := Vector.ofFn fun i => (entry i).map Subtype.val
+  let sources := Finset.univ.filter fun i => (entries.get i).isSome
   if sources = ∅ then exact none
   else
-    let form := fun i => match entries i with
-      | some g => g.val
-      | none => .truth false
-    let forms := Vector.ofFn form
-    have get (i : Fin k) : forms.get i = form i := by
-      simp [forms, Vector.get]
-      exact congrArg form (Fin.ext rfl)
+    let forms := entries.map (·.getD (.truth false))
     refine some ⟨sources, geometric model cells target sources forms ?_⟩
     intro i hi
-    rw [get]
     have present := (Finset.mem_filter.mp hi).2
-    cases h : entries i with
+    have get : entries.get i = (entry i).map Subtype.val := by
+      simp [entries, Vector.get]
+      rfl
+    have form : forms.get i = (entries.get i).getD (.truth false) := by
+      simp [forms, Vector.get]
+    rw [form, get]
+    rw [get] at present
+    cases h : entry i with
     | none => simp [h] at present
-    | some g => simpa [form, h] using g.property
+    | some g => exact g.property
+
+/-- Missing sources remain available to the quantified closure solver. -/
+def fromLiftPartial? (model : RealModel K) (cells : Vector (ComputableCAD.Cell model n) k)
+    (target : Prenex K n) : Option ((sources : Finset (Fin k)) × Partition model cells target sources) :=
+  fromMatrices? model cells target fun i => matrixClosure? (cells.get i)
 
 end CertifiedTopology.BoundaryLabels

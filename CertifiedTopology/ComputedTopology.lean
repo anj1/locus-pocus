@@ -1,6 +1,6 @@
 module
 
-public import CertifiedTopology.BoundaryLabels
+public import CertifiedTopology.StraightClosures
 public import CertifiedTopology.TopologicalSpecification
 public import Lean.Data.Json
 
@@ -154,9 +154,18 @@ theorem cover (x : Fin n → ℝ) : x ∈ locus model p q ↔ ∃ i, x ∈ carri
   · rintro ⟨i,hi⟩
     exact s.contained _ (List.get_mem _ _) hi
 
-/-- Try the batched geometric producer on the existing cells. Unsupported
-closures retain the existing quantified path. -/
-def boundaryLabels := BoundaryLabels.fromLift? model s.cells.toArray.toVector (zeroSetFormula p q)
+/-- Build closure labels for the original indices supported by box or straight-stack geometry. -/
+def partialBoundaryLabels :=
+  StraightDispatch.partial? model [p,q] s.cells.toArray.toVector (zeroSetFormula p q)
+
+/-- The all-source interface accepts a batch only when every original row is covered. -/
+def boundaryLabels : Option (BoundaryLabels.Partition model
+    s.cells.toArray.toVector (zeroSetFormula p q) Finset.univ) :=
+  if s.cells.isEmpty then BoundaryLabels.fromLift? model s.cells.toArray.toVector (zeroSetFormula p q)
+  else do
+    let ⟨sources, batch⟩ ← s.partialBoundaryLabels
+    if h : sources = Finset.univ then return h ▸ batch
+    else none
 
 def incidenceWithBoundary (batch : Option (BoundaryLabels.Partition model
     s.cells.toArray.toVector (zeroSetFormula p q) Finset.univ)) :
@@ -177,8 +186,6 @@ def incidenceWithBoundary (batch : Option (BoundaryLabels.Partition model
       refine ⟨ne,x,?_,hx⟩
       rw [zeroSetFormula_correct]
       exact closure_minimal (s.contained _ (List.get_mem _ i)) (locus_closed model p q) hx.1
-
-def partialBoundaryLabels := BoundaryLabels.fromLiftPartial? model s.cells.toArray.toVector (zeroSetFormula p q)
 
 /-- Labels supply the actual first-layer cuts. Its wall equality reuses the
 existing proof for new boundaries and strict dimension decrease; uncovered
