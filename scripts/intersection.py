@@ -9,9 +9,11 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from fractions import Fraction
+from functools import partial
+from typing import Callable
 from pathlib import Path
 
-from univariate import ROOT, check, derivative, evaluate, exact
+from univariate import ROOT, definite_quadratic, derivative, evaluate, exact
 from univariate import expression, gcd, generate, mul, poly, polynomial, rat, split_intervals
 
 
@@ -228,7 +230,7 @@ def height_coefficients(terms):
     return [poly(p) for p in result]
 
 
-def graph_reduction(equations):
+def graph_reductions(equations):
     for i in range(2):
         first, other = equations[i], equations[1-i]
         for y in range(3):
@@ -265,7 +267,7 @@ def graph_reduction(equations):
                         radicand = poly((square[j] if j < len(square) else 0) -
                                         (c[j]/scale if j < len(c) else 0)
                                         for j in range(max(len(square), len(c))))
-                        return GraphReduction(i, (x,y,z), multiple, height_coefficients(graph),
+                        yield GraphReduction(i, (x,y,z), multiple, height_coefficients(graph),
                                               center, radicand, a, scale, 2)
                     if len(coeffs) == 5 and len(coeffs[4]) == 1:
                         c, b, square_coeff, cube_coeff, (scale,) = coeffs
@@ -278,13 +280,12 @@ def graph_reduction(equations):
                         radicand = poly((fourth[j] if j < len(fourth) else 0) -
                                         (c[j]/scale if j < len(c) else 0)
                                         for j in range(max(len(fourth), len(c))))
-                        return GraphReduction(i, (x,y,z), multiple, height_coefficients(graph),
+                        yield GraphReduction(i, (x,y,z), multiple, height_coefficients(graph),
                                               center, radicand, a, scale, 4)
                     if len(coeffs) == 2 and len(coeffs[1]) == 1:
                         c, (scale,) = coeffs
-                        return GraphReduction(i, (x,y,z), multiple, height_coefficients(graph),
+                        yield GraphReduction(i, (x,y,z), multiple, height_coefficients(graph),
                                               poly(-v/scale for v in c), (), a, scale, 1)
-    return None
 
 
 def bipoly(coefficients):
@@ -297,55 +298,101 @@ def bipoly(coefficients):
 
 
 def base_row_source(rows):
-    row_names = [f'row{k}' for k in range(len(rows))]
-    shapes = ', '.join(f'{r}.region' for r in row_names)
-    section_count = (len(rows)-1)//2
-    order = []
-    for k in range(section_count):
-        order.append(f'  have ⟨l{k}, u{k}⟩ := box{k}.interior')
-    inequalities = []
-    for k in range(section_count):
-        for j in range(k+1, section_count):
-            order.append(f'  have ord{k}_{j} : box{k}.root < box{j}.root := by linarith')
-            order.append(f'  have ne{k}_{j} := ord{k}_{j}.ne')
-            inequalities.extend([f'ord{k}_{j}', f'ne{k}_{j}', f'ord{k}_{j}.ne\''])
-    row_defs = ', '.join(row_names)
-    distinct = ', '.join(inequalities) + (', ' if inequalities else '')
+    cells = [row['cell'] for row in rows]
+    section_count = (len(cells) - 1) // 2
+
+    def row_shape(row, root):
+        if 'section' in row:
+            return f'.sectionAt ({root(row["section"])})'
+        bounds = ('none' if k is None else f'(some ({root(k)}))' for k in row['sector'])
+        return '.sector ' + ' '.join(bounds)
+
+    codes = ', '.join(row_shape(cell, str) for cell in cells)
+    shapes = [row_shape(cell, lambda k: f'box{k}.root') for cell in cells]
+    neighbors = [[i] if i % 2 else [j for j in (i, i - 1, i + 1) if 0 <= j < len(cells)]
+                 for i in range(len(cells))]
+    neighbor_lists = ', '.join(f'[{", ".join(map(str, ns))}]' for ns in neighbors)
+    closures = []
+    for i, (cell, ns) in enumerate(zip(cells, neighbors, strict=True)):
+        union = '∅'
+        for j in reversed(ns):
+            union = f'Plane.strip ({shapes[j]}) ∪ ({union})'
+        closures.append(f'  · change closure (Plane.strip ({shapes[i]})) = {union}')
+        if 'section' in cell:
+            closures.append('    simp [PowerGraph.strip_section]')
+            continue
+        low, high = cell['sector']
+        if low is None and high is None:
+            closures.append('    simp [PowerGraph.strip_unbounded]')
+            continue
+        if low is not None and high is not None:
+            closures.extend([
+                f'    have h : row{i}.witness ∈ Plane.strip ({shapes[i]}) := row{i}.inside',
+                '    rw [PowerGraph.strip_bounded] at h',
+                '    rw [PowerGraph.strip_bounded, closure_Ioo (h.1.trans h.2).ne]',
+            ])
+        elif low is None:
+            closures.append('    rw [PowerGraph.strip_upper, closure_Iio]')
+        else:
+            closures.append('    rw [PowerGraph.strip_lower, closure_Ioi]')
+        closures.extend([
+            '    ext t',
+            '    simp only [PowerGraph.strip_section, PowerGraph.strip_bounded, PowerGraph.strip_lower,',
+            '      PowerGraph.strip_upper, mem_union, mem_Icc, mem_Iic, mem_Ici, mem_Ioo,',
+            '      mem_Iio, mem_Ioi, mem_singleton_iff, mem_empty_iff_false, or_false]',
+            '    grind',
+        ])
+
+    nonempty = '\n'.join(f'  · exact ⟨row{i}.witness, row{i}.inside⟩' for i in range(len(cells)))
     return f"""def incident (i j : Fin signs.length) : Bool :=
   decide (i = j ∨ i.val % 2 = 0 ∧ j.val % 2 = 1 ∧
     (i.val + 1 = j.val ∨ j.val + 1 = i.val))
-noncomputable def shape (i : Fin signs.length) : Slice ℝ :=
-  [{shapes}].getD i.val (.sector none none)
+
+private def codes : List (Slice (Fin {section_count})) := [{codes}]
+private def code (i : Fin signs.length) : Slice (Fin {section_count}) :=
+  codes.get ⟨i.val, i.isLt⟩
+
+private noncomputable def cut (i : Fin {section_count}) : ℝ := cuts.get ⟨i.val, i.isLt⟩
+noncomputable def shape (i : Fin signs.length) : Slice ℝ := PowerGraph.mapSlice cut (code i)
 
 private theorem shape_injective : Function.Injective shape := by
-  intro i j e
-{chr(10).join(order)}
-  fin_cases i <;> fin_cases j <;>
-    simp [shape, signs, {row_defs}, {distinct}Slice.sectionAt.injEq, Slice.sector.injEq] at e ⊢
+  have hn : cuts.Nodup := cutTable.sorted.nodup
+  have hcut : Function.Injective cut := fun i j h =>
+    Fin.ext (congrArg Fin.val (hn.get_inj_iff.mp h))
+  have hncode : codes.Nodup := by decide
+  have hcode : Function.Injective code := fun i j h =>
+    Fin.ext (congrArg Fin.val (hncode.get_inj_iff.mp h))
+  exact (PowerGraph.mapSlice_injective hcut).comp hcode
 
 private theorem shape_nonempty (i : Fin signs.length) : (Plane.strip (shape i)).Nonempty := by
   fin_cases i
-{chr(10).join(f'  · exact ⟨{r}.witness, {r}.inside⟩' for r in row_names)}
+{nonempty}
+
+private def neighbors (i : Fin signs.length) : List (Fin signs.length) :=
+  ([{neighbor_lists}] : List (List (Fin {len(cells)}))).getD i.val []
+
+private theorem incident_rows :
+    ∀ i j : Fin signs.length, incident i j = true ↔ j ∈ neighbors i := by decide
+
+private theorem closure_rows (i : Fin signs.length) :
+    closure (Plane.strip (shape i)) = PowerGraph.stripUnion shape (neighbors i) := by
+  fin_cases i
+{chr(10).join(closures)}
 
 private theorem incident_correct (i j : Fin signs.length) (t : ℝ)
     (ht : t ∈ Plane.strip (shape j)) :
     incident i j = true ↔ t ∈ closure (Plane.strip (shape i)) := by
-{chr(10).join(order)}
-  fin_cases i <;> fin_cases j <;>
-    simp [incident, signs, shape, {row_defs}, {distinct}PowerGraph.strip_section,
-      PowerGraph.strip_unbounded, PowerGraph.strip_lower, PowerGraph.strip_upper,
-      PowerGraph.strip_bounded, closure_Ioo] at ht ⊢ <;>
-    (try subst t) <;> (try simp_all) <;> (try constructor!) <;> (try intro h) <;> linarith
+  rw [incident_rows]
+  exact PowerGraph.frontier_of_cover diagram shape neighbors shape_injective rfl closure_rows i j t ht
 
 """
 
-
-def graph_source(equations, reduction):
+def graph_source(equations, reduction, tests=None):
     i = reduction.index
     x, y, z = reduction.axes
     graph, center, radicand = reduction.graph, reduction.center, reduction.radicand
     a, scale = reduction.graph_scale, reduction.height_scale
-    source, rows = generate([radicand])
+    source, rows = generate(tests if tests is not None else [radicand])
     source = source.replace('import CertifiedTopology.Isolation',
                             'import CertifiedTopology.PowerGraph\nimport CertifiedTopology.IntersectionIO\n\n'
                             + GENERATED_OPTIONS + 'set_option maxHeartbeats 0\n')
@@ -363,6 +410,21 @@ def graph_source(equations, reduction):
     else:
         normalized = f'{rat(scale)} * (q.power (h - q.center.eval t) - q.radicand.eval t)'
         height_equiv = 'rw [mul_eq_zero]; norm_num; exact sub_eq_zero'
+    if tests is None:
+        table = ""
+        base_constructor = "Base.ofDiagram diagram signs shape shape_injective rfl"
+        layout_name, locus_name, theorem_name = 'artifact', 'locus', 'certified'
+    else:
+        tails = ', '.join('[' + ', '.join({-1: '.below', 0: '.on', 1: '.above'}[s]
+                                         for s in row['signs'][1:]) + ']' for row in rows)
+        table = f"""def tail (i : Fin signs.length) : List Side :=
+  ([{tails}] : List (List Side)).getD i.val []
+def rowData (i : Fin signs.length) : List Side := signs.get i :: tail i
+theorem diagram_rows :
+    diagram.rows = (List.finRange signs.length).map (fun i => (shape i, rowData i)) := rfl
+"""
+        base_constructor = "Base.ofDiagramWithCuts diagram signs tail shape shape_injective diagram_rows"
+        layout_name, locus_name, theorem_name = 'quotientArtifact', 'quotientLocus', 'quotientCertified'
     return source + f"""
 open CertifiedTopology.PowerGraph TopologyArtifact
 
@@ -376,12 +438,13 @@ noncomputable def q : PowerGraph.Equation := ⟨{gpoly}, {cpoly}, p0, {str(reduc
 
 def signs : List Side := [{sign_literal}]
 {base_row_source(rows)}
+{table}
 noncomputable def base : Base q :=
-  Base.ofDiagram diagram signs shape shape_injective rfl shape_nonempty incident incident_correct
+  {base_constructor} shape_nonempty incident incident_correct
 
-def artifact := Base.compute signs incident
+def {layout_name} := Base.compute signs incident
 
-def locus : Set PowerGraph.Space := {{p | input0 p = 0 ∧ input1 p = 0}}
+def {locus_name} : Set PowerGraph.Space := {{p | input0 p = 0 ∧ input1 p = 0}}
 
 noncomputable def eliminated (p : PowerGraph.Space) : ℝ := input{i} p - {rat(reduction.multiple)} * input{1-i} p
 
@@ -393,8 +456,8 @@ private theorem normalized_height (t h : ℝ) :
     input{1-i} {substituted} = {normalized} := by
   norm_num [input{1-i}, q, p0, Equation.power, Plane.value, Plane.specialize] <;> ring
 
-theorem certified : Valid artifact base.carrier locus := by
-  have eq : q.locus = locus := by
+theorem {theorem_name} : Valid {layout_name} base.carrier {locus_name} := by
+  have eq : q.locus = {locus_name} := by
     ext p
     obtain ⟨⟨t,w⟩,h⟩ := p
     change (w = Plane.value q.graph (t,h) ∧ q.power (h - q.center.eval t) = q.radicand.eval t) ↔
@@ -420,11 +483,207 @@ theorem certified : Valid artifact base.carrier locus := by
 
 end CertifiedIntersection
 
-def main : IO Unit := do
+""" + (f"""def main : IO Unit := do
   let result := CertifiedIntersection.artifact.toJson fun (i, upper) =>
     Lean.Json.mkObj [("base_row", Lean.toJson i.val), ("upper", Lean.toJson upper),
       ("dimension", Lean.toJson (if i.val % 2 = 0 then (1 : Nat) else 0))]
   IO.println result.compress
+""" if tests is None else ""), rows
+
+
+@dataclass
+class SquarePullbackPlan:
+    equations: list
+    mask: tuple
+    graph: GraphReduction
+    tests: list
+    probes: list
+    witnesses: list
+
+
+def add_polynomials(a, b):
+    return poly(x + y for x, y in itertools.zip_longest(a, b, fillvalue=0))
+
+
+def radical_trace(coefficients, center, radicand):
+    """Reduce a polynomial in height about its center modulo w² - radicand."""
+    powers = [(Fraction(1),)]
+    for _ in range(len(coefficients) - 1):
+        powers.append(mul(powers[-1], center))
+    shifted = [()] * len(coefficients)
+    for k, coefficients_at_height in enumerate(coefficients):
+        for j in range(k + 1):
+            term = mul(coefficients_at_height, powers[k - j])
+            shifted[j] = add_polynomials(shifted[j], poly(math.comb(k, j) * v for v in term))
+    witness = [()] * max(0, len(shifted) - 2)
+    for j in range(len(shifted) - 1, 1, -1):
+        witness[j - 2] = shifted[j]
+        shifted[j - 2] = add_polynomials(shifted[j - 2], mul(shifted[j], radicand))
+    a, b = (shifted + [(), ()])[:2]
+    return a, b, witness
+
+
+def square_pullback_plans(equations):
+    """Compose any applicable coordinate-square reduction with a radial graph."""
+    even_axes = [k for k in range(3)
+                 if any(p[k] for eq in equations for p in eq)
+                 and all(p[k] % 2 == 0 for eq in equations for p in eq)]
+    for count in range(len(even_axes), 0, -1):
+        for selected in itertools.combinations(even_axes, count):
+            mask = tuple(k in selected for k in range(3))
+            quotient = [{tuple(e // 2 if mask[k] else e for k, e in enumerate(p)): c
+                         for p, c in eq.items()} for eq in equations]
+            for g in graph_reductions(quotient):
+                if g.power > 2:
+                    continue
+                tests = [g.radicand]
+                probes, witnesses = [], []
+                for coefficients in [[poly([0, 1])], g.graph, [(), poly([1])]]:
+                    a, b, witness = radical_trace(coefficients, g.center, g.radicand)
+                    difference = add_polynomials(mul(a, a), poly(-v for v in mul(mul(b, b), g.radicand)))
+                    indices = []
+                    for test in (a, b, difference):
+                        if test not in tests:
+                            tests.append(test)
+                        indices.append(tests.index(test))
+                    probes.append(tuple(indices))
+                    witnesses.append(witness)
+                yield SquarePullbackPlan(quotient, tuple(mask[k] for k in g.axes),
+                                         g, tests, probes, witnesses)
+
+
+def square_pullback_source(equations, plan):
+    source, rows = graph_source(plan.equations, plan.graph, plan.tests)
+    source = source.replace('import CertifiedTopology.IntersectionIO',
+                            'import CertifiedTopology.IntersectionIO\n'
+                            'import CertifiedTopology.SquarePullback\nimport CertifiedTopology.RadicalSign')
+    boolean_mask = ', '.join(str(value).lower() for value in plan.mask)
+    coords = [''] * 3
+    for k, coordinate in zip(plan.graph.axes, ['p.1.1', 'p.1.2', 'p.2'], strict=True):
+        coords[k] = coordinate
+    originals = system_def(equations, coords, 'PowerGraph.Space').replace('def input', 'def original')
+    x, y, z = [f'{v}^2' if squared else v for v, squared in zip('xyz', plan.mask, strict=True)]
+    probes = ', '.join(f'({a}, {b}, {c})' for a, b, c in plan.probes)
+    square_identity = 'hw' if any(map(any, plan.witnesses)) else '_hw'
+    trace_proofs = []
+    for k, witness in enumerate(plan.witnesses):
+        a, b, _ = plan.probes[k]
+        lhs = ['t', 'Plane.value q.graph (t, q.center.eval t + w)', 'q.center.eval t + w'][k]
+        trace_proofs.append(f'  · change {lhs} = p{a}.eval t + p{b}.eval t * w')
+        normalize = f'norm_num [q, p0, p{a}, p{b}, Plane.value, Plane.specialize]'
+        trace_proofs.append(f'    {normalize}' if any(witness) else f'    {normalize} <;> ring')
+        if any(witness):
+            expr = ' + '.join(f'({expression(c, "t")}) * w^{j}' for j, c in enumerate(witness) if c)
+            trace_proofs.append('    simp [p0] at hw')
+            trace_proofs.append(f'    linear_combination ({expr}) * hw')
+    difference_proofs = []
+    for a, b, c in plan.probes:
+        difference_proofs.append(
+            f'  · change p{c}.eval t = (p{a}.eval t)^2 - (p{b}.eval t)^2 * p0.eval t\n'
+            f'    norm_num [p{a}, p{b}, p{c}, p0] <;> ring')
+
+    return source + f"""
+namespace CertifiedIntersection
+open CertifiedDiagram PowerGraph TopologyArtifact
+
+{originals}
+
+def mask : SquarePullback.Signs := ![{boolean_mask}]
+def probes : Fin 3 → Nat × Nat × Nat := ![{probes}]
+
+def label (i : Fin quotientArtifact.cells.length) (k : Fin 3) : Side :=
+  let cell := quotientArtifact.cells.get i
+  let (a,b,c) := probes k
+  let values := rowData cell.1
+  RadicalSign.classify cell.2 (signs.get cell.1)
+    (values[a]?.getD .on) (values[b]?.getD .on) (values[c]?.getD .on)
+
+private theorem probe_sign (i : Fin signs.length) (t : ℝ) (ht : t ∈ Plane.strip (shape i)) (j : Nat) :
+    side ((inputs[j]?.getD 0).eval t) 0 = ((rowData i)[j]?.getD .on) := by
+  have h := diagram.valid (shape i, rowData i) (by
+    rw [diagram_rows]
+    exact List.mem_map_of_mem (List.mem_finRange i)) t ht
+  have hs := congrArg (fun xs : List Side => xs[j]?.getD .on) h
+  simp only [List.getElem?_map] at hs
+  cases he : inputs[j]? <;> simpa [he] using hs
+
+private theorem trace_identity (k : Fin 3) (t w : ℝ) ({square_identity} : w^2 = p0.eval t) :
+    SquarePullback.coords ((t, Plane.value q.graph (t, q.center.eval t + w)), q.center.eval t + w) k =
+      (inputs[(probes k).1]?.getD 0).eval t + (inputs[(probes k).2.1]?.getD 0).eval t * w := by
+  fin_cases k
+{chr(10).join(trace_proofs)}
+
+private theorem trace_difference (k : Fin 3) (t : ℝ) :
+    (inputs[(probes k).2.2]?.getD 0).eval t =
+      ((inputs[(probes k).1]?.getD 0).eval t)^2 -
+        ((inputs[(probes k).2.1]?.getD 0).eval t)^2 * p0.eval t := by
+  fin_cases k
+{chr(10).join(difference_proofs)}
+
+private theorem label_correct (i : Fin quotientArtifact.cells.length) (p : PowerGraph.Space)
+    (hp : p ∈ base.carrier (quotientArtifact.cells.get i)) (k : Fin 3) :
+    side (SquarePullback.coords p k) 0 = label i k := by
+  let c := quotientArtifact.cells.get i
+  obtain ⟨t, ht, rfl⟩ := hp
+  have rad : side (p0.eval t) 0 = signs.get c.1 := base.sign_correct c.1 t ht
+  have hbranch := (base.mem_solve c).mp (List.get_mem _ i)
+  have hd : 0 ≤ p0.eval t := by
+    by_contra! h
+    have hn : side (p0.eval t) 0 = .below := by simp [side, h]
+    change c.2 ∈ branches (signs.get c.1) at hbranch
+    rw [← rad, hn] at hbranch
+    exact List.not_mem_nil hbranch
+  let w := if c.2 then √(p0.eval t) else -√(p0.eval t)
+  have hw : w^2 = p0.eval t := by
+    unfold w
+    cases c.2 <;> simp [Real.sq_sqrt hd]
+  rw [show path q c.2 t = ((t, Plane.value q.graph (t, q.center.eval t + w)), q.center.eval t + w) from rfl,
+      trace_identity k t w hw]
+  unfold w
+  rw [RadicalSign.classify_correct c.2 hd, ← trace_difference k t]
+  change _ = RadicalSign.classify c.2 (signs.get c.1)
+    (((rowData c.1)[(probes k).1]?).getD .on) (((rowData c.1)[(probes k).2.1]?).getD .on)
+    (((rowData c.1)[(probes k).2.2]?).getD .on)
+  rw [rad, probe_sign _ _ ht, probe_sign _ _ ht, probe_sign _ _ ht]
+
+def artifact := SquarePullback.layout quotientArtifact mask label
+noncomputable def carrier := SquarePullback.carrier quotientArtifact mask base.carrier
+def locus : Set PowerGraph.Space := {{p | original0 p = 0 ∧ original1 p = 0}}
+
+private theorem original_zero (p : PowerGraph.Space) :
+    SquarePullback.quotient mask p ∈ quotientLocus ↔ p ∈ locus := by
+  obtain ⟨⟨x,y⟩,z⟩ := p
+  rw [show SquarePullback.quotient mask ((x,y),z) = (({x},{y}),{z}) from rfl]
+  change (input0 _ = 0 ∧ input1 _ = 0) ↔ original0 _ = 0 ∧ original1 _ = 0
+  have h₀ : input0 (({x},{y}),{z}) = original0 ((x,y),z) := by
+    simp only [input0, original0] <;> ring
+  have h₁ : input1 (({x},{y}),{z}) = original1 ((x,y),z) := by
+    simp only [input1, original1] <;> ring
+  rw [h₀, h₁]
+
+theorem certified : Valid artifact carrier locus := by
+  have eq : SquarePullback.quotient mask ⁻¹' quotientLocus = locus := Set.ext original_zero
+  rw [← eq]
+  exact SquarePullback.certified quotientCertified mask label label_correct
+
+theorem certifiedStratumClosure (i : Fin artifact.cells.length) :
+    closure (carrier (artifact.cells.get i)) =
+      ⋃ j : {{j // artifact.incident i j = true}}, carrier (artifact.cells.get j.val) :=
+  certified.closure_eq i
+
+end CertifiedIntersection
+
+open CertifiedIntersection in
+def main : IO Unit := do
+  let report := artifact.toJson fun (i,s) =>
+    let (row,upper) := quotientArtifact.cells.get i
+    Lean.Json.mkObj [
+      ("dimension", Lean.toJson (if row.val % 2 = 0 then 1 else 0 : Nat)),
+      ("base_row", Lean.toJson row.val),
+      ("upper", Lean.toJson upper),
+      ("signs", Lean.toJson ((List.finRange 3).map fun k =>
+        (if mask k then some (if label i k == .on then 0 else if s k then 1 else -1) else none : Option Int)))]
+  IO.println report.compress
 """, rows
 
 
@@ -441,7 +700,7 @@ def minor(a, b, c, d):
     return poly(x-y for x, y in itertools.zip_longest(mul(a, d), mul(b, c), fillvalue=0))
 
 
-def square_reduction(equations):
+def square_reductions(equations):
     """Solve two linear equations in the squared fiber coordinates by Cramer's rule."""
     for x in range(3):
         y, z = (k for k in range(3) if k != x)
@@ -466,10 +725,9 @@ def square_reduction(equations):
         # A positive constant plus nonnegative even powers is everywhere invertible.
         if any(v < 0 or (i % 2 and v) for i, v in enumerate(det)):
             continue
-        return SquareReduction((x, y, z), (a, b, d, e), det,
+        yield SquareReduction((x, y, z), (a, b, d, e), det,
                                (orient(minor(b, c, e, f)), orient(minor(c, a, f, d))),
                                orientation)
-    return None
 
 
 def square_source(equations, r):
@@ -576,7 +834,7 @@ def read_algebraic(rows, roots):
     return terms
 
 
-def computed_source(equations, roots, refine=False):
+def computed_definitions(equations, roots):
     def equation(terms):
         return '[' + ', '.join(
             f'⟨{x}, {y}, {z}, ' + (f'.inr ⟨{c}, by decide⟩' if algebraic else f'.inl {rat(c)}') + '⟩'
@@ -587,6 +845,11 @@ def computed_source(equations, roots, refine=False):
     definitions = (f'abbrev rootSpecs : List RootSpec := [{specs}]\n'
                    f'def input0 : List (SparseTerm rootSpecs.length) := {equation(equations[0])}\n'
                    f'def input1 : List (SparseTerm rootSpecs.length) := {equation(equations[1])}\n')
+    return definitions
+
+
+def computed_source(equations, roots, refine=False):
+    definitions = computed_definitions(equations, roots)
     if roots:
         run = """def main : IO Unit :=
   match selectedCoefficients with
@@ -602,16 +865,12 @@ def computed_source(equations, roots, refine=False):
   | none => throw (IO.userError "a defining polynomial has no real root at the requested index")
   | some coeffs =>
     let a := artifact coeffs
-    IO.println (Lean.Json.mkObj [
-      ("cells", a.toJson none),
-      ("strata", ComputedTopology.strataJson a.refine)]).compress
+    IO.println (a.topologyJson none).compress
 """
     elif refine:
         run = """def main : IO Unit :=
   let a := artifact (.origin RealModel.rational)
-  IO.println (Lean.Json.mkObj [
-    ("cells", a.toJson (some fun c => Lean.toJson (toString (show ℚ from c)))),
-    ("strata", ComputedTopology.strataJson a.refine)]).compress
+  IO.println (a.topologyJson (some fun c => Lean.toJson (toString (show ℚ from c)))).compress
 """
     solution = """def selectedCoefficients := coefficients rootSpecs
 
@@ -680,12 +939,116 @@ open CertifiedTopology.ExecutableIsolation CertifiedTopology.CylindricalData
 {solution}"""
 
 
+@dataclass(frozen=True)
+class Plan:
+    route: str
+    steps: tuple
+    estimate: int | None
+    targets: tuple
+    render: Callable[[], tuple[str, dict]]
+
+
+def projection_work(polynomials, branches):
+    """Score a univariate plan by root, coefficient and lift work proxies."""
+    squarefree_union = (Fraction(1),)
+    coefficient_bits = 0
+    for f in dict.fromkeys(polynomials):
+        if len(f) <= 1 or definite_quadratic(f):
+            continue
+        g = exact(f, gcd(f, derivative(f)))
+        g = poly(c / g[-1] for c in g)
+        squarefree_union = mul(squarefree_union, exact(g, gcd(squarefree_union, g)))
+        coefficient_bits += sum(c.numerator.bit_length() + c.denominator.bit_length() for c in f)
+    degree = len(squarefree_union) - 1
+    # A real line cut at degree distinct roots has at most 2*degree + 1 rows.
+    # For each prospective branch charge one row and its endpoint checks.
+    return (2 * degree + 1) * (branches + degree) + coefficient_bits
+
+
+def graph_report(reduction, rows):
+    return {'axes': reduction.axes, 'base': rows, 'power': max(2, reduction.power),
+            'graph': [list(map(str, c)) for c in reduction.graph],
+            'center': list(map(str, reduction.center)),
+            'radicand': list(map(str, reduction.radicand))}
+
+
+def render_graph(equations, reduction):
+    source, rows = graph_source(equations, reduction)
+    return source, graph_report(reduction, rows)
+
+
+def render_square_pullback(equations, reduction):
+    source, rows = square_pullback_source(equations, reduction)
+    report = graph_report(reduction.graph, rows)
+    report['squared_axes'] = [k for k, squared in zip(reduction.graph.axes, reduction.mask) if squared]
+    report['sign_probes'] = reduction.probes
+    report['projection_polynomials'] = [list(map(str, p)) for p in reduction.tests]
+    return source, report
+
+
+def render_square_fibers(equations, reduction):
+    source, rows = square_source(equations, reduction)
+    return source, {'axes': reduction.axes, 'base': rows,
+                    'numerators': [list(map(str, p)) for p in reduction.numerators],
+                    'denominator': list(map(str, reduction.determinant))}
+
+
+def render_affine(equations, factors):
+    return affine_source(equations, factors), {}
+
+
+def render_cad(terms, roots, stratify):
+    return computed_source(terms, roots, stratify), {}
+
+
+def intersection_plans(equations, terms, roots, stratify):
+    """Enumerate reductions whose algebraic preconditions can be tested cheaply."""
+    if equations is not None:
+        io = 'CertifiedTopology.IntersectionIO'
+        factors = [affine_factors(f) for f in equations]
+        if all(f is not None for f in factors):
+            yield Plan('affine', ('affine factors', 'rational cells'),
+                       (1 + sum(map(len, factors))) ** 2, (io,),
+                       partial(render_affine, equations, factors))
+        for g in graph_reductions(equations):
+            yield Plan('power_graph', ('linear elimination', 'univariate graph'),
+                       projection_work([g.radicand], 1 if g.power == 1 else 2),
+                       ('CertifiedTopology.PowerGraph', io), partial(render_graph, equations, g))
+        for s in square_reductions(equations):
+            yield Plan('square_fibers', ('linear solve in squared fibers', 'univariate signs'),
+                       projection_work(s.numerators, 4),
+                       ('CertifiedTopology.SquareFibers', io), partial(render_square_fibers, equations, s))
+        for s in square_pullback_plans(equations):
+            branches = (1 if s.graph.power == 1 else 2) * 2 ** sum(s.mask)
+            yield Plan('square_pullback', ('detect even exponents', 'coordinate-square quotient',
+                                          'linear elimination', 'univariate radical signs',
+                                          'glue at coordinate zeros'),
+                       projection_work(s.tests, branches),
+                       ('CertifiedTopology.SquarePullback', 'CertifiedTopology.RadicalSign', io),
+                       partial(render_square_pullback, equations, s))
+    yield Plan('cad', ('cylindrical algebraic decomposition',), None,
+               ('CertifiedTopology.ComputedInput',),
+               partial(render_cad, terms, roots, stratify))
+
+
+def execute_plan(plan, path):
+    source, details = plan.render()
+    path.write_text(source)
+    options = {'cwd': ROOT, 'stdout': subprocess.PIPE, 'stderr': subprocess.STDOUT,
+               'text': True, 'check': True}
+    subprocess.run(['lake', 'build', *plan.targets], **options)
+    lean = subprocess.run(['lake', 'env', 'lean', '--run', str(path)], **options)
+    return source, details, json.loads(lean.stdout.splitlines()[-1])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('input', type=Path, help='JSON array containing the two sparse equations')
     parser.add_argument('--lean', type=Path, help='save the checked Lean artifact')
     parser.add_argument('--stratify', action='store_true',
-                        help='compute the frontier refinement and exact closure table on the CAD route')
+                        help='include the frontier stratification and exact closure table')
+    parser.add_argument('--explain-plan', action='store_true',
+                        help='include the selected reductions and the estimates used for ranking')
     args = parser.parse_args()
     try:
         raw = json.loads(args.input.read_text(), parse_float=Fraction)
@@ -696,49 +1059,34 @@ def main():
         equations = None if roots else [read_equation(f) for f in raw]
     except (ValueError, OSError, ZeroDivisionError) as error:
         parser.error(str(error))
-    factors = [affine_factors(f) for f in equations] if equations is not None else None
-    if factors is not None and all(f is not None for f in factors):
-        source = affine_source(equations, factors)
-        report = {'route': 'affine'}
-        targets = ['CertifiedTopology.IntersectionIO']
-    elif equations is not None and (reduction := graph_reduction(equations)):
-        source, rows = graph_source(equations, reduction)
-        report = {'route': 'power_graph', 'axes': reduction.axes, 'base': rows,
-                  'power': max(2, reduction.power),
-                  'graph': [list(map(str, c)) for c in reduction.graph],
-                  'center': list(map(str, reduction.center)),
-                  'radicand': list(map(str, reduction.radicand))}
-        targets = ['CertifiedTopology.IntersectionIO', 'CertifiedTopology.PowerGraph']
-    elif equations is not None and (squares := square_reduction(equations)):
-        source, rows = square_source(equations, squares)
-        report = {'route': 'square_fibers', 'axes': squares.axes, 'base': rows,
-                  'numerators': [list(map(str, p)) for p in squares.numerators],
-                  'denominator': list(map(str, squares.determinant))}
-        targets = ['CertifiedTopology.SquareFibers', 'CertifiedTopology.IntersectionIO']
-    else:
-        source = computed_source(terms, roots, args.stratify)
-        report = {'route': 'cad'}
-        targets = ['CertifiedTopology.ComputedInput']
-    check(['lake', 'build', *targets])
+    plans = sorted(intersection_plans(equations, terms, roots, args.stratify),
+                   key=lambda plan: (plan.estimate is None, plan.estimate or 0))
+    rejected = []
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)/'Intersection.lean'
-        path.write_text(source)
-        if args.lean:
-            check(['lake', 'env', 'lean', str(path)])
-            args.lean.write_text(source)
-        lean = subprocess.run(['lake', 'env', 'lean', '--run', str(path)], cwd=ROOT,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        if lean.returncode:
-            sys.stderr.write(lean.stdout)
-            raise SystemExit(lean.returncode)
-        output = json.loads(lean.stdout.splitlines()[-1])
-        if args.stratify and report['route'] == 'cad':
-            report.update(output)
-        else:
-            report['cells'] = output
-            if args.stratify and report['route'] == 'square_fibers':
-                report['strata'] = [{'dimension': row['cell']['dimension'], 'closure': row['closure']}
-                                    for row in output]
+        for selected in plans:
+            try:
+                source, details, output = execute_plan(selected, path)
+                break
+            except subprocess.CalledProcessError as error:
+                if selected.route == 'cad':
+                    sys.stderr.write(error.stdout)
+                    raise SystemExit(error.returncode) from error
+                rejected.append(selected.route)
+                sys.stderr.write(f'{selected.route} did not produce a checked result\n{error.stdout}')
+    if args.lean:
+        args.lean.write_text(source)
+    report = {'route': selected.route, **details}
+    if args.explain_plan:
+        report['plan'] = {'steps': selected.steps, 'estimate': selected.estimate,
+                          'candidates': len(plans), 'rejected': rejected}
+    if args.stratify and selected.route == 'cad':
+        report.update(output)
+    else:
+        report['cells'] = output
+        if args.stratify:
+            report['strata'] = [{'dimension': row['cell']['dimension'], 'closure': row['closure']}
+                                for row in output]
     print(json.dumps(report, indent=2))
 
 

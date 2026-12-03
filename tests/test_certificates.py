@@ -54,8 +54,9 @@ class CertificateTests(unittest.TestCase):
         self.assertEqual(report['strata'], [{'dimension': 1, 'closure': [0]}])
 
     def test_singular_quartic_computed_frontier(self):
+        # Represent the constant by an algebraic coefficient to exercise CAD.
         report, certificate = self.certificate([
-            [[4, 0, 0, 1], [2, 0, 0, 1], [0, 0, 0, -2]],
+            [[4, 0, 0, 1], [2, 0, 0, 1], [0, 0, 0, {'polynomial': [2, 1], 'root': 0}]],
             [[0, 2, 0, 1], [0, 0, 2, 1]],
         ], '--stratify', script='intersection')
         self.assertEqual(report['route'], 'cad')
@@ -139,6 +140,49 @@ class CertificateTests(unittest.TestCase):
             self.assertEqual(stratum, {'dimension': int(base % 2 == 0),
                                        'closure': sorted([i, *endpoints])})
             self.assertEqual(row['closure'], stratum['closure'])
+
+    def test_planner_derives_square_quotients_across_coordinate_zero(self):
+        # In squared coordinates this circle has center (3, 6) and radius 5.
+        # It crosses the first axis of the orthant boundary and stays above the second.
+        circle = [[4, 0, 0, 1], [0, 4, 0, 1], [2, 0, 0, -6],
+                  [0, 2, 0, -12], [0, 0, 0, 20]]
+        for z_power, component_count in ((1, 2), (2, 4)):
+            with self.subTest(z_power=z_power):
+                report, _ = self.certificate(
+                    [[[0, 0, z_power, 1], [0, 0, 0, -1]], circle],
+                    '--stratify', '--explain-plan', script='intersection')
+                self.assertEqual(report['route'], 'square_pullback')
+                expected_axes = {0, 1} if z_power == 1 else {0, 1, 2}
+                self.assertEqual(set(report['squared_axes']), expected_axes)
+                self.assertEqual(report['plan']['rejected'], [])
+                x, y, z = (report['axes'].index(k) for k in range(3))
+                groups = {}
+                touches_boundary = False
+                for row in report['cells']:
+                    signs = row['cell']['signs']
+                    self.assertIn(signs[y], (-1, 1))
+                    if z_power == 1:
+                        self.assertIsNone(signs[z])
+                    else:
+                        self.assertIn(signs[z], (-1, 1))
+                    groups.setdefault((signs[y], signs[z]), set()).add(row['component'])
+                    if signs[x] == 0:
+                        self.assertEqual(row['cell']['dimension'], 0)
+                        touches_boundary = True
+                self.assertTrue(touches_boundary)
+                self.assertEqual(len(groups), component_count)
+                self.assertTrue(all(len(labels) == 1 for labels in groups.values()))
+                self.assertEqual(len(set().union(*groups.values())), component_count)
+
+    def test_planner_reduces_nonlinear_eliminated_coordinate(self):
+        # Either chart must simplify the square of its radical to derive y² = 2.
+        report, _ = self.certificate([
+            [[0, 2, 0, 1], [4, 0, 0, -1], [0, 0, 4, -1], [0, 0, 0, -1]],
+            [[4, 0, 0, 1], [0, 0, 4, 1], [0, 0, 0, -1]],
+        ], '--stratify', '--explain-plan', script='intersection')
+        self.assertEqual(report['route'], 'square_pullback')
+        self.assertEqual(report['plan']['rejected'], [])
+        self.assertEqual(len({row['component'] for row in report['cells']}), 2)
 
     def test_square_fibers_identically_zero_radicand(self):
         report, _ = self.certificate([

@@ -110,16 +110,17 @@ def checkIrrational {p q : Multi ℚ 2} (solution : Intersection RealModel.ratio
   unless leftLimit && rightLimit && offBranch do
     throw (IO.userError "missing algebraic endpoint witnesses")
 
-/-- A genuinely moving third coordinate requires the general closure solver. -/
+/-- A moving third coordinate is covered by the algebraic-arc producer. -/
 def checkMovingHeight {p q : Multi ℚ 3} (solution : Intersection RealModel.rational p q) : IO Unit := do
   let some moving := (List.finRange solution.cells.length).find? (fun i =>
     (solution.cells.get i).code.dimension == 1)
     | throw (IO.userError "missing moving third-coordinate section")
-  if let some ⟨sources,_⟩ := solution.partialBoundaryLabels then
-    if moving ∈ sources then
-      throw (IO.userError "product closure used for a moving height")
-  unless solution.boundaryLabels.isNone do
-    throw (IO.userError "all-source interface accepted incomplete coverage")
+  let some ⟨sources,_⟩ := solution.partialBoundaryLabels
+    | throw (IO.userError "no moving-height arc labels")
+  unless moving ∈ sources do
+    throw (IO.userError "moving-height arc was left uncovered")
+  unless solution.boundaryLabels.isSome do
+    throw (IO.userError "complete moving-height coverage was lost")
 
 def main : IO Unit := do
   checkBounded

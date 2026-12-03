@@ -24,7 +24,7 @@ def main (args : List String) : IO Unit := do
   let heights := ShellProjection.candidateHeights RealModel.rational projection
   IO.println s!"candidate heights: {heights.length}"
   if linear then
-    unless heights.length == m+1 && (List.range (m+1)).all
+    unless m+1 ≤ heights.length && (List.range (m+1)).all
       (fun i => heights.any (fun r => heightEq r ((i : ℚ)/m))) do
       throw (IO.userError "surviving subdivision height was lost")
   else

@@ -167,13 +167,47 @@ def positive_proof(f, l, h, target, simp_defs):
         'linarith']
 
 
+def rational_cut_values(q, boxes):
+    """Try bounded rational reconstruction before emitting interval proofs."""
+    if not boxes or len(boxes) != len(q) - 1:
+        return None
+    roots = []
+    for l, h in boxes:
+        low, high = l, h
+        left = evaluate(q, low)
+        for _ in range(16):
+            midpoint = (low + high) / 2
+            candidate = midpoint.limit_denominator(32)
+            if l < candidate < h and evaluate(q, candidate) == 0:
+                roots.append(candidate)
+                break
+            value = evaluate(q, midpoint)
+            if value == 0:
+                roots.append(midpoint)
+                break
+            if value * left > 0:
+                low = midpoint
+            else:
+                high = midpoint
+        else:
+            return None
+    return roots
+
+
+def definite_quadratic(f):
+    return len(f) == 3 and f[1]**2 < 4*f[0]*f[2]
+
+
 def generate(fs):
     simple = [exact(f,gcd(f,derivative(f))) if f else ONE for f in fs]
+    definite = [definite_quadratic(f) for f in fs]
+    active = [(f, g) for f, g, skip in zip(fs, simple, definite, strict=True) if not skip]
     q = ONE
-    for g in simple:
+    for _, g in active:
         q = mul(q,exact(g,gcd(q,g)))
-    bound, parts = split_intervals(q,fs,simple)
+    bound, parts = split_intervals(q, [f for f, _ in active], [g for _, g in active])
     boxes = [(l,h) for l,h,root in parts if root]
+    rational_cuts = rational_cut_values(q, boxes)
     out = ['import CertifiedTopology.Isolation', '', 'open CertifiedTopology Polynomial Set',
            'namespace CertifiedDiagram', 'noncomputable section']
     line = out.append
@@ -182,48 +216,87 @@ def generate(fs):
     names = [f'p{i}' for i in range(len(fs))]
     for name, f in zip(names,fs):
         line(f'def {name} : Polynomial ℝ := {polynomial(f)}')
+    for name, f, skip in zip(names, fs, definite, strict=True):
+        if not skip:
+            continue
+        c, b, a = f
+        multiplier = sign(a)
+        target = f'{name}.eval x' if multiplier == 1 else f'-({name}.eval x)'
+        offset = rat(b / (2*a))
+        constant = rat(multiplier * (c - b*b / (4*a)))
+        line(f'private theorem {name}_definite (x : ℝ) : 0 < {target} := by')
+        proof([f'have e : {target} = {rat(abs(a))} * (x + {offset})^2 + {constant} := by',
+               f'  simp [{name}] <;> ring',
+               'rw [e]', 'positivity'])
     line(f'def inputs : List (Polynomial ℝ) := {listlit(names)}')
     line(f'def q : Polynomial ℝ := {polynomial(q)}')
     line('')
     cuts = [f'box{i}.root' for i in range(len(boxes))]
-    for i,(l,h) in enumerate(boxes):
-        d = direction(bernstein(derivative(q),l,h))
-        line(f'def box{i} : Isolation.Box q {rat(l)} {rat(h)} := by')
-        proof([f'apply Isolation.isolate q (by norm_num) (by norm_num [q])',
-               'left' if d == 1 else 'right', 'rintro x ⟨hl,hh⟩'])
-        proof(positive_proof(derivative(q),l,h,'q.derivative.eval x','q'))
-    line(f'def cuts : List ℝ := {listlit(cuts)}')
-    line('private theorem coversQ (x : ℝ) (hx : q.eval x = 0) : x ∈ cuts := by')
-    indexed_parts = [(None,-bound,False)] + parts + [(bound,None,False)]
-    idx = 0
-    for l,h,root in indexed_parts:
-        if h is not None:
-            proof([f'rcases lt_trichotomy x ({rat(h)} : ℝ) with hh | e | hlNext'])
-            indent = 4
-            line('  · ' + ('have hroot := ' + f'box{idx}.unique x ⟨hl,hh⟩ hx' if root else 'exfalso'))
-        else:
-            indent = 2
-        if root:
-            proof([f'simp [cuts,hroot]'], indent)
-            idx += 1
-        else:
-            d = direction(bernstein(q,l,h) if l is not None and h is not None
-                          else shift(q, h if l is None else l, -1 if l is None else 1))
-            ineq = '0 < q.eval x' if d == 1 else 'q.eval x < 0'
-            proof([f'have hn : {ineq} := by'], indent)
-            proof(positive_proof(q,l,h,'q.eval x','q'),indent+2)
-            proof(['linarith'],indent)
-        if h is not None:
-            line('  · subst x; norm_num [q] at hx')
-            proof([f'have hl : ({rat(h)} : ℝ) < x := hlNext'])
+    if rational_cuts is not None:
+        roots = listlit(map(rat, rational_cuts))
+        product = f'{rat(q[-1])} * (' + ' * '.join(f'(x - {rat(r)})' for r in rational_cuts) + ')'
+        line(f'private theorem rootsQ (x : ℝ) : q.eval x = 0 ↔ x ∈ ({roots} : List ℝ) := by')
+        proof([f'have factored : q.eval x = {product} := by simp [q] <;> ring',
+               f'have hn : ({rat(q[-1])} : ℝ) ≠ 0 := by norm_num',
+               'rw [factored]',
+               'simp only [List.mem_cons, List.not_mem_nil, mul_eq_zero, sub_eq_zero, hn, false_or, or_false] <;> tauto'])
+        for i, ((l, h), r) in enumerate(zip(boxes, rational_cuts, strict=True)):
+            line(f'def box{i} : Isolation.Box q {rat(l)} {rat(h)} where')
+            proof([f'root := {rat(r)}',
+                   'interior := by norm_num [mem_Ioo]',
+                   'zero := (rootsQ _).mpr (by norm_num)',
+                   'unique := by',
+                   '  intro x hx hq',
+                   '  have h := (rootsQ x).mp hq',
+                   '  simp only [List.mem_cons, List.not_mem_nil, or_false] at h',
+                   '  rcases h with ' + ' | '.join(['rfl'] * len(rational_cuts)),
+                   '  all_goals first | rfl | norm_num [mem_Ioo] at hx'])
+        line(f'def cuts : List ℝ := {listlit(cuts)}')
+        line('private theorem coversQ (x : ℝ) (hx : q.eval x = 0) : x ∈ cuts := by')
+        proof(['simpa [cuts, ' + ', '.join(f'box{i}' for i in range(len(boxes))) +
+               '] using (rootsQ x).mp hx'])
+    else:
+        for i,(l,h) in enumerate(boxes):
+            d = direction(bernstein(derivative(q),l,h))
+            line(f'def box{i} : Isolation.Box q {rat(l)} {rat(h)} := by')
+            proof([f'apply Isolation.isolate q (by norm_num) (by norm_num [q])',
+                   'left' if d == 1 else 'right', 'rintro x ⟨hl,hh⟩'])
+            proof(positive_proof(derivative(q),l,h,'q.derivative.eval x','q'))
+        line(f'def cuts : List ℝ := {listlit(cuts)}')
+        line('private theorem coversQ (x : ℝ) (hx : q.eval x = 0) : x ∈ cuts := by')
+        indexed_parts = [(None,-bound,False)] + parts + [(bound,None,False)]
+        idx = 0
+        for l,h,root in indexed_parts:
+            if h is not None:
+                proof([f'rcases lt_trichotomy x ({rat(h)} : ℝ) with hh | e | hlNext'])
+                indent = 4
+                line('  · ' + ('have hroot := ' + f'box{idx}.unique x ⟨hl,hh⟩ hx' if root else 'exfalso'))
+            else:
+                indent = 2
+            if root:
+                proof([f'simp [cuts,hroot]'], indent)
+                idx += 1
+            else:
+                d = direction(bernstein(q,l,h) if l is not None and h is not None
+                              else shift(q, h if l is None else l, -1 if l is None else 1))
+                ineq = '0 < q.eval x' if d == 1 else 'q.eval x < 0'
+                proof([f'have hn : {ineq} := by'], indent)
+                proof(positive_proof(q,l,h,'q.eval x','q'),indent+2)
+                proof(['linarith'],indent)
+            if h is not None:
+                line('  · subst x; norm_num [q] at hx')
+                proof([f'have hl : ({rat(h)} : ℝ) < x := hlNext'])
     line('private theorem cover : Univariate.Covers cuts inputs := by')
     proof(['intro f hf hn x hx'])
     if fs:
         proof(['simp only [inputs,List.mem_cons,List.not_mem_nil,or_false] at hf'])
         proof(['rcases hf with ' + ' | '.join(['rfl']*len(fs))] if len(fs)>1 else ['subst f'])
-        for name,f in zip(names,fs):
+        for name, f, skip in zip(names, fs, definite, strict=True):
             if not f:
                 line(f'  · exact (hn (by simp [{name}])).elim' if len(fs)>1 else f'  exact (hn (by simp [{name}])).elim')
+                continue
+            if skip:
+                line(f'  {"· " if len(fs)>1 else ""}linarith [{name}_definite x]')
                 continue
             indent = 4 if len(fs)>1 else 2
             if len(fs)>1:
@@ -269,17 +342,25 @@ def generate(fs):
         hi = f'(some {cuts[i]})' if i<len(boxes) else 'none'
         sample = (boxes[i-1][1]+boxes[i][0])/2 if 0<i<len(boxes) else (
             boxes[i-1][1] if i else boxes[0][0] if boxes else Fraction(0))
-        inside = ['simp [Univariate.contains,Slice.Contains,Aff.eval]']
-        for j in [i-1,i]:
-            if 0<=j<len(boxes):
-                inside.insert(0,f'have ⟨hL{j},hH{j}⟩ := box{j}.interior')
-        inside[-1] += ' <;> (try constructor) <;> linarith'
+        endpoints = [j for j in (i - 1, i) if 0 <= j < len(boxes)]
+        if rational_cuts is not None:
+            defs = ', '.join(f'box{j}' for j in endpoints)
+            inside = [f'norm_num [Univariate.contains, Slice.Contains, Aff.eval, {defs}]']
+        else:
+            inside = [f'have ⟨hL{j},hH{j}⟩ := box{j}.interior' for j in endpoints]
+            inside.append('simp [Univariate.contains,Slice.Contains,Aff.eval] <;> (try constructor) <;> linarith')
         row(f'.sector {lo} {hi}',rat(sample),[sign(evaluate(f,sample)) for f in fs],inside,
             ['norm_num [inputs,side'+ ''.join(','+name for name in names) +']'],
             {'sector':[i-1 if i else None,i if i<len(boxes) else None],'sample':str(sample)})
         if i==len(boxes):
             break
         l,h = boxes[i]
+        if rational_cuts is not None:
+            values = [sign(evaluate(f, rational_cuts[i])) for f in fs]
+            row(f'.sectionAt {cuts[i]}', cuts[i], values, ['rfl'],
+                ['norm_num [inputs, side, ' + ', '.join([f'box{i}', *names]) + ']'],
+                {'section': i, 'isolating_interval': [str(l), str(h)]})
+            continue
         checks = [f'let x := box{i}.root',f'have ⟨hl,hh⟩ := box{i}.interior',
                   f'change {rat(l)} < x at hl',f'change x < {rat(h)} at hh']
         values=[]
@@ -287,6 +368,10 @@ def generate(fs):
             if not f:
                 v=0
                 checks.append(f'have e{j} : {name}.eval x = 0 := by simp [{name}]')
+            elif definite[j]:
+                v=sign(f[-1])
+                ineq = f'0 < {name}.eval x' if v==1 else f'{name}.eval x < 0'
+                checks.append(f'have e{j} : {ineq} := by linarith [{name}_definite x]')
             elif evaluate(g,l)*evaluate(g,h)<0:
                 v=0
                 gp = f'({polynomial(g)} : Polynomial ℝ)'
@@ -310,9 +395,13 @@ def generate(fs):
             {'section':i,'isolating_interval':[str(l),str(h)]})
     line('def cutTable : Univariate.CutTable inputs where')
     proof(['roots := cuts', 'covers := cover', 'sorted := by'])
-    for i in range(len(boxes)):
-        proof([f'have ⟨l{i},h{i}⟩ := box{i}.interior'], 4)
-    proof(['simp [cuts] <;> (repeat\' constructor) <;> linarith'], 4)
+    if rational_cuts is not None:
+        defs = ', '.join(f'box{i}' for i in range(len(boxes)))
+        proof([f'norm_num [cuts, {defs}]'], 4)
+    else:
+        for i in range(len(boxes)):
+            proof([f'have ⟨l{i},h{i}⟩ := box{i}.interior'], 4)
+        proof(["simp [cuts] <;> (repeat' constructor) <;> linarith"], 4)
     line('def diagram : Isolation.Diagram inputs :=')
     proof([f'Isolation.finish cuts cutTable.sorted cutTable.covers {listlit(rows)} rfl'])
     line('end\nend CertifiedDiagram')

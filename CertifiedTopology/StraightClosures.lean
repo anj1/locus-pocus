@@ -1,6 +1,7 @@
 module
 
 public import CertifiedTopology.StraightDispatch
+public import CertifiedTopology.CADArcFactory
 public import CertifiedTopology.BoundaryLabels
 public import CertifiedTopology.StraightCylinder
 public import CertifiedTopology.StraightInterior
@@ -17,16 +18,6 @@ variable {model : RealModel K} {n k : ℕ}
 
 abbrev MatrixClosure (model : RealModel K) (code : Code K n) :=
   {f : SignFormula K n // (Prenex.matrix f).carrier model = closure (code.carrier model)}
-
-def baseForm (model : RealModel K) : Code K 1 → SignFormula K 1
-  | .lift .origin p i => univariateCell model p i
-
-theorem baseForm_correct (model : RealModel K) (b : Code K 1) (reg : RegularCode model b)
-    (x : Fin 1 → ℝ) : (baseForm model b).holds model x ↔ x ∈ b.carrier model := by
-  cases b with
-  | lift z p i =>
-    cases z
-    exact univariateCell_correct model p i x (reg.2 Fin.elim0 (mem_univ _)).1
 
 /-- A stack above an isolated base point has no lateral boundary. -/
 def pointBaseClosure? (b : Code K 1) (p : Poly K 1) (i : ℕ)
@@ -105,22 +96,50 @@ def fromStack (charts : List (StackBoundary model)) :
       exact ⟨dropLast x,hx.1⟩)
     fixedLiftClosure? model b p i reg nonempty base
 
-/-- The general intersection solver selects straight charts using the source
-polynomials and original row codes of its CAD. A stack is specialized once for
-all its selected rows. Box descriptions still take precedence. -/
+/-- A moving lift over an algebraic planar arc needs the branch producer.
+Independent upper coordinates reuse its closure by the existing product theorem. -/
+def requestedArc : {d : ℕ} → Code K d → Option (Code K 2)
+  | 0, _ | 1, _ | 2, _ => none
+  | 3, .lift b p _ => if (fixedSource p).isSome then none else
+      if b.dimension == 1 then some b else none
+  | _+4, .lift b p _ => if (fixedSource p).isSome then requestedArc b else none
+
+def arcSources : {d : ℕ} → List (Multi K d) → List (Poly K 2)
+  | 0, _ | 1, _ | 2, _ => []
+  | 3, ps => ps
+  | _+4, ps => arcSources (ComputableCAD.project ps)
+
+def fromArcs (charts : List (CADArcDispatch.StackBoundary model)) :
+    {d : ℕ} → (code : Code K d) → RegularCode model code → ContinuousLayers model code →
+      (code.carrier model).Nonempty → Option (MatrixClosure model code)
+  | 0, _, _, _, _ | 1, _, _, _, _ | 2, _, _, _, _ => none
+  | 3, code, reg, layers, _ => charts.findSome? fun s => s.closure? code reg layers
+  | _+4, .lift b p i, reg, layers, nonempty => do
+    let base ← fromArcs charts b reg.1 layers.1 (by
+      obtain ⟨x,hx⟩ := nonempty
+      exact ⟨dropLast x,hx.1⟩)
+    fixedLiftClosure? model b p i reg nonempty base
+
+/-- Both producers consume the existing lift geometry. A batch keeps only
+proved complete closure descriptions and leaves all uncovered rows to the
+original quantified route. -/
 def partial? (model : RealModel K) (ps : List (Multi K n))
     (cells : Vector (ComputableCAD.Cell model n) k) (target : Prenex K n) :
     Option ((sources : Finset (Fin k)) × BoundaryLabels.Partition model cells target sources) :=
-  let wanted := (cells.toList.filterMap fun cell => requestedBase cell.code)
-  if wanted.isEmpty then BoundaryLabels.fromLiftPartial? model cells target
+  let wanted := cells.toList.filterMap fun cell => requestedBase cell.code
+  let arcWanted := cells.toList.filterMap fun cell => requestedArc cell.code
+  if wanted.isEmpty && arcWanted.isEmpty then BoundaryLabels.fromLiftPartial? model cells target
   else
     let intervals := wanted.filter fun b => match b with
       | .lift .origin _ rank => rank % 2 == 0
     let charts := if intervals.isEmpty then [] else
       fromProjection model (planarSources ps) fun b => intervals.any (sameBase b)
+    let arcs := if arcWanted.isEmpty then [] else
+      CADArcFactory.fromProjection model (arcSources ps) fun b => arcWanted.any (CADArcDispatch.sameBase b)
     BoundaryLabels.fromMatrices? model cells target fun i =>
       let cell := cells.get i
       (BoundaryLabels.matrixClosure? cell).orElse fun _ =>
-        fromStack charts cell.code cell.regular cell.layers ⟨_,cell.sample_mem⟩
+        (fromStack charts cell.code cell.regular cell.layers ⟨_,cell.sample_mem⟩).orElse fun _ =>
+          fromArcs arcs cell.code cell.regular cell.layers ⟨_,cell.sample_mem⟩
 
 end CertifiedTopology.StraightDispatch

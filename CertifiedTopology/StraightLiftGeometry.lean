@@ -45,7 +45,7 @@ theorem exists_rankedRoots (b : ComputableCAD.Cell model 1) (ps : List (Poly K 1
       exact ⟨i,(rootValue i).trans hi⟩
 
 /-- The lift already isolated this union at its exact sample. -/
-def sectionCount (b : ComputableCAD.Cell model 1) (ps : List (Poly K 1)) : ℕ :=
+def sectionCount {n : ℕ} (b : ComputableCAD.Cell model n) (ps : List (Poly K n)) : ℕ :=
   (AlgebraicRoot.unionRoots b.sample.model
     (ps.dedup.map fun f => (b.sample.fiber f).coefficients)).length
 

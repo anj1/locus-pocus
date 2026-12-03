@@ -12,6 +12,16 @@ open Set ExecutableIsolation CylindricalData ComputableCAD CADDecision CADStacks
 variable {K : Type} [Field K] [LinearOrder K] [IsStrictOrderedRing K]
 variable {model : RealModel K}
 
+def baseForm (model : RealModel K) : Code K 1 → SignFormula K 1
+  | .lift .origin p i => univariateCell model p i
+
+theorem baseForm_correct (model : RealModel K) (b : Code K 1) (reg : RegularCode model b)
+    (x : Fin 1 → ℝ) : (baseForm model b).holds model x ↔ x ∈ b.carrier model := by
+  cases b with
+  | lift z p i =>
+    cases z
+    exact univariateCell_correct model p i x (reg.2 Fin.elim0 (mem_univ _)).1
+
 /-- Compare the original one-dimensional CAD codes, including their source polynomial. -/
 def baseKey : Code K 1 → Poly K 0 × ℕ
   | .lift .origin p row => (p, row)
@@ -126,8 +136,8 @@ def traceEndpoints (b : ComputableCAD.Cell model 1) (ps : List (Poly K 1))
       rw [first]
       simp only [List.mem_cons,or_and_right,exists_or,exists_eq_left]⟩
 
-theorem base_mem_closure (b : ComputableCAD.Cell model 1) (p : Poly K 1) (i : ℕ)
-    (x : Fin 2 → ℝ) (hx : x ∈ closure ((Code.lift b.code p i).carrier model)) :
+theorem base_mem_closure {n : ℕ} (b : ComputableCAD.Cell model n) (p : Poly K n) (i : ℕ)
+    (x : Fin (n+1) → ℝ) (hx : x ∈ closure ((Code.lift b.code p i).carrier model)) :
     dropLast x ∈ closure b.carrier := by
   have h : (Code.lift b.code p i).carrier model ⊆ dropLast ⁻¹' closure b.carrier :=
     fun _ hp => subset_closure hp.1

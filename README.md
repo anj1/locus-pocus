@@ -235,6 +235,29 @@ the formula by a product with their closed slices. Component and refinement
 computations reuse the resulting closure labels. A row without a complete
 description keeps its existing closure computation.
 
+The same dispatch now handles stacks above arbitrary algebraic CAD arcs
+in the planar base. `CADArcFactory` selects curved sections or vertical
+sectors from their existing CAD codes; it adds no Python recognizers.
+`AlgebraicArcElimination` computes a fraction-free elimination identity and
+checks it exactly. Before elimination it removes components on which the
+entire height polynomial vanishes, retaining a proof that the chosen
+non-nullified arc is preserved. Normalizing the resulting polynomial in
+distance from the endpoint supplies complete finite limit candidates.
+Candidates from other branches may remain; simultaneous fence counts on
+the selected original branch determine which candidates actually receive
+roots. This uses checked elimination rather than Puiseux expansions, and
+can increase projection degree and the number of extra candidates.
+
+`CADArcCounts` refines only the arc description and fence tests, reusing the
+original source-projection proof. `CADArcRows.row_correct` proves the trace
+formula for every section and sector of that same stack, including ramified
+branches. The lower and upper endpoint traces are joined to the closed
+vertical slice over the base arc. Vertical arcs use `VerticalGerm` and
+`VerticalRows`: their fixed coordinate and endpoint are evaluated in exact
+algebraic extensions, including nested extensions. Independent upper
+coordinates reuse these descriptions through the product closure theorem.
+Unsupported higher-dimensional incoming cells retain the quantified route.
+
 `BoundaryLabels.onBoundary` accepts these local trace descriptions without
 requiring descriptions of the entire ambient closures. `closureFor_correct`
 retains the uncovered region as an explicit quantified residual. Global
@@ -251,10 +274,10 @@ and normalizes candidate height polynomials. Its completeness theorem
 currently covers finite limits of projection roots, not all labeled trace
 endpoints.
 
-The remaining algebraic-arc and residue-probe shell work includes vanishing
-orders along arcs, endpoint completeness for angular sweeps, nested collar
-probes, and the wedge comparison. The full five-stage release gate remains
-open.
+The remaining residue-probe shell work includes endpoint completeness for
+angular sweeps, nested collar probes, and the wedge comparison. The full
+five-stage release gate remains open; arc specialization does not replace
+the shell producer needed for two-dimensional incoming base cells.
 
 Run the straight-lift regressions and the paired stack benchmark from the
 repository root with the project's Lake environment loaded.
@@ -262,8 +285,27 @@ repository root with the project's Lake environment loaded.
 ```sh
 lake build CertifiedTopology.ComputedTopology
 lake env lean --run tests/StraightDispatch.lean
+python -m unittest discover -s tests -p test_algebraic_arcs.py
+python scripts/benchmark_arcs.py --memory --timeout 15 --output arc-stages.jsonl
 python scripts/benchmark_straight.py --memory --timeout 15 --output straight-stages.jsonl
 ```
+
+The [recorded arc-stack comparison](research/algebraic-arc-trials.jsonl)
+uses the identical original lift in both routes. All four simultaneous
+certificate runs complete, materialize every trace row, and pass the runtime
+checker. The quantified route times out in each case with a 15-second
+process budget. Excluding lifting and process startup, elimination,
+normalization, isolation, production, trace formulas and checking together
+take approximately 1.80 s for the cusp, 0.17 s for branch-dependent limits,
+0.38 s for escape, and 4.87 s for the composite fixture.
+
+These are local specialization measurements. They exclude global boundary
+label classification and frontier refinement. The [cusp frontier diagnostic](research/algebraic-arc-frontier.json)
+finishes raw closure labels and components but times out after 180 seconds
+while constructing the refinement; directed incidence materialization is
+not reached. The existing Lean theorem still proves the directed closure
+contract for every result returned by that recursion. This does not establish
+an end-to-end frontier scalability improvement.
 
 The general CAD stage benchmark uses the same dependency environment.
 
@@ -295,13 +337,15 @@ on the same original rows reached the time limit in all three fixtures.
 These timings measure the local stack comparison.
 [Recorded stages and memory samples](research/straight-stack-trials.jsonl)
 
-The [current trial sweep](research/boundary-label-current-trials.jsonl)
-records stage boundaries, supported-source counts, and sampled process-tree
-RSS with a 15-second process budget. All six forced-CAD executions still
-time out: three in lifting and three in raw overlap. None of the three
-completed lifts has a source supported by the present geometric producer.
-Normal dispatch completes five inputs and times out on `icecream`.
-This records no hard-case completion improvement.
+The [current algebraic-arc trial sweep](research/algebraic-arc-general-trials.jsonl)
+records stage boundaries and sampled process-tree RSS with a 15-second
+process budget. All six forced-CAD executions still time out: three in
+lifting and three in boundary-label construction. Normal dispatch completes
+five inputs and times out on `icecream`. All six forced-CAD symbolic
+certificates replay successfully. This records no hard-case completion
+improvement; local arc specialization timings do not establish a global
+postprocessing speedup. The [preceding sweep](research/boundary-label-current-trials.jsonl)
+reached raw overlap on three lifts before arc specialization was integrated.
 
 The earlier prototype's recorded [trial sweep](research/boundary-label-trials.jsonl) uses a
 15-second process budget. All six forced-CAD executions time out: three

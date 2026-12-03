@@ -136,20 +136,20 @@ def countsSources (model : RealModel K) (ps : List (Poly K 1)) {f : ℕ} (cuts :
 /-- Post-lift producer: reuse the existing base's source-projection proof.
 Only the boundary-fence tests and base description are decomposed again;
 the full source projection is proof data and is not recomputed at runtime. -/
-def countsOnGerm (onGerm : ComputableCAD.Cell model 1 → Prop) (splitAt : Multi K 1)
-    (recognize : (c : ComputableCAD.Cell model 1) →
+def countsOnGerm {n : ℕ} (onGerm : ComputableCAD.Cell model n → Prop) (splitAt : Multi K n)
+    (recognize : (c : ComputableCAD.Cell model n) →
       Option (PLift (onGerm c)))
-    (b : ComputableCAD.Cell model 1) (ps : List (Poly K 1))
+    (b : ComputableCAD.Cell model n) (ps : List (Poly K n))
     (invariant : b.Invariant (ComputableCAD.project ps)) {f : ℕ}
-    (cuts : Vector (Multi K 1) f) :
-    Option {values : Vector ℕ f // ∃ c : ComputableCAD.Cell model 1,
+    (cuts : Vector (Multi K n) f) :
+    Option {values : Vector ℕ f // ∃ c : ComputableCAD.Cell model n,
       c.carrier ⊆ b.carrier ∧ onGerm c ∧
       ∀ i x, x ∈ c.carrier → values.get i =
         countBelow (sortedRoots (specialized model (stackSource b ps) x))
           (Multi.evalHom model.hom x (cuts.get i))} := by
   let plan := (describeCell b).compile model
   let fences := cuts.toList.flatMap (fun cut => ps.map (fun p => evalAtCut p cut))
-  let d := ComputableCAD.cad model 1 (splitAt :: (plan.tests ++ fences))
+  let d := ComputableCAD.cad model n (splitAt :: (plan.tests ++ fences))
   let invPlan (c : {c // c ∈ d.cells}) : c.val.Invariant plan.tests :=
     fun x hx q hq => d.invariant c.val c.property x hx q
       (List.mem_cons_of_mem _ (List.mem_append_left _ hq))
@@ -164,7 +164,7 @@ def countsOnGerm (onGerm : ComputableCAD.Cell model 1 → Prop) (splitAt : Multi
         rw [ComputableCAD.Cell.sign_correct]
         exact (invariant x (contained hx) q hq).trans
           (invariant c.val.sample.value (contained c.val.sample_mem) q hq).symm
-      have fence (i : Fin f) (p : Poly K 1) (hp : p ∈ ps) :
+      have fence (i : Fin f) (p : Poly K n) (hp : p ∈ ps) :
           c.val.Invariant [evalAtCut p (cuts.get i)] := by
         intro x hx q hq
         obtain rfl := List.mem_singleton.mp hq
@@ -179,7 +179,7 @@ def countsOnGerm (onGerm : ComputableCAD.Cell model 1 → Prop) (splitAt : Multi
           rw [unionCountsAt_correct c.val ps cuts inv i,
             stackSource_roots_eq b c.val ps invariant inv x (contained hx) hx]
           exact union_rootCount_uniform c.val ps (cuts.get i) inv (fence i) x hx⟩ :
-          {values : Vector ℕ f // ∃ cell : ComputableCAD.Cell model 1,
+          {values : Vector ℕ f // ∃ cell : ComputableCAD.Cell model n,
             cell.carrier ⊆ b.carrier ∧ onGerm cell ∧
               ∀ i x, x ∈ cell.carrier → values.get i =
                 countBelow (sortedRoots (specialized model (stackSource b ps) x))
