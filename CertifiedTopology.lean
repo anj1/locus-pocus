@@ -3,6 +3,12 @@ module
 public import CertifiedTopology.AffineTopology
 public import CertifiedTopology.Complex
 public import CertifiedTopology.ComputedInput
+public import CertifiedTopology.ConstructionSearch
+public import CertifiedTopology.ConstructionCost
+public import CertifiedTopology.CompactRealization
+public import CertifiedTopology.DefinableChoice
+public import CertifiedTopology.ConstructionTemplate
+public import CertifiedTopology.GraphFormat
 public import CertifiedTopology.Extension
 public import CertifiedTopology.Geometry
 public import CertifiedTopology.Pipeline
